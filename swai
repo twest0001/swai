@@ -1007,7 +1007,7 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(description=__doc__)
-    parser.add_argument("--version", action="version", version="swai 0.1.1")
+    parser.add_argument("--version", action="version", version="swai 0.1.2")
     parser.add_argument("-C", type=Path, dest="root")
     commands = parser.add_subparsers(required=True)
     for func in (init, status, merge_setup, overlap, before_write, report, backup, restore, clone, dedupe):

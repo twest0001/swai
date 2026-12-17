@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Reset SIGINT before the replay's interruption check so backgrounded runs still test it
+- Run replay scripts with python3 when python is not installed
+
 ## 0.1.1
 
 - Preview only selected cherry-picks in integration order

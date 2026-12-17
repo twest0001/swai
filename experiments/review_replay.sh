@@ -10,18 +10,19 @@ volume=$(realpath "${1:?Pass a fresh XFS loop mount}")
 scratch=$(mktemp -d /tmp/review.XXXXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 export HOME=$scratch TMPDIR=$scratch SWAI_RCLONE_REMOTE="" GIT_CONFIG_NOSYSTEM=1
+py=${PYTHON:-python3}
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR SWAI_BACKUP_DIR SWAI_BIN
-python -m unittest discover -v
+"$py" -m unittest discover -v
 echo 'PASS unit suite'
 examples/demo/run-demo.sh | tee "$scratch/plain"
 grep -Fx 'Storage     skipped on ext4' "$scratch/plain"
 TMPDIR="$volume" examples/demo/run-demo.sh | tee "$scratch/shared"
 grep -Fx 'Storage     shared on xfs' "$scratch/shared"
-python experiments/recovery.py "$volume" --require-xfs
-python experiments/recovery.py "$scratch"
-python experiments/platform_check.py "$volume" --require-sharing
-python experiments/platform_check.py "$scratch"
-python - "$scratch" <<'PY'
+"$py" experiments/recovery.py "$volume" --require-xfs
+"$py" experiments/recovery.py "$scratch"
+"$py" experiments/platform_check.py "$volume" --require-sharing
+"$py" experiments/platform_check.py "$scratch"
+"$py" - "$scratch" <<'PY'
 from pathlib import Path
 import json
 import os
@@ -93,7 +94,9 @@ with (root/"big").open("wb") as stream:
     stream.truncate(181*1024**2)
 for sig in (signal.SIGINT, signal.SIGTERM):
     before = set(vault.iterdir())
-    proc = sp.Popen([cli, "backup"], cwd=root, stdout=sp.PIPE, stderr=sp.PIPE)
+    # A backgrounded launcher can leave SIGINT ignored, which hides the interruption.
+    proc = sp.Popen([cli, "backup"], cwd=root, stdout=sp.PIPE, stderr=sp.PIPE,
+                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     deadline = time.monotonic()+60
     while proc.poll() is None and time.monotonic() < deadline:
         if any(p.stat().st_size > 1024**2 for p in vault.glob("tmp*/payload")):
@@ -107,11 +110,11 @@ for sig in (signal.SIGINT, signal.SIGTERM):
     assert set(vault.iterdir()) == before
     print("PASS clean interruption", sig.name)
 PY
-python tools/build_release.py
-python -m pip install --no-deps --target "$scratch/installed" dist/swai_worktree-*.whl
+"$py" tools/build_release.py
+"$py" -m pip install --no-deps --target "$scratch/installed" dist/swai_worktree-*.whl
 export PYTHONPATH="$scratch/installed"
 for tool in "$scratch/installed/bin/swai" "$repo/dist/swai.pyz" "$repo/dist/swai-linux-x86_64"; do
-    "$tool" --version | grep -Fx 'swai 0.1.1'
+    "$tool" --version | grep -Fx 'swai 0.1.2'
     SWAI_BIN="$tool" examples/demo/run-demo.sh | grep -Fx 'main        clean, checks passed'
     unset PYTHONPATH
     echo "PASS $(basename "$tool")"

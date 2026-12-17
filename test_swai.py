@@ -350,6 +350,13 @@ class Tests(unittest.TestCase):
         self.cli("overlap")
         self.assertTrue(Path(str(log)+".1").exists())
 
+    def test_scripts_use_python3_fallback(self):
+        import re
+        root = Path(__file__).resolve().parent
+        for name in ("experiments/review_replay.sh", "examples/demo/run-demo.sh"):
+            text = (root/name).read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"^\s*python\s", text, re.M), name)
+
     def test_report_only(self):
         config = (self.one/".git/config").read_bytes()
         self.assertIn("Proposal only", self.cli("merge-setup"))

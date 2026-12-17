@@ -18,7 +18,7 @@ Small repositories and single-agent sessions often have little overlap. Cloud-on
 
 ## Install
 
-**0.1.1 is tested on Linux x86-64 with ext4 and XFS.** macOS, Windows, Btrfs and ARM64 support is experimental. Builds for other platforms come from CI. We have no independent verification of those platforms or Btrfs.
+**0.1.2 is tested on Linux x86-64 with ext4 and XFS.** macOS, Windows, Btrfs and ARM64 support is experimental. Builds for other platforms come from CI. We have no independent verification of those platforms or Btrfs.
 
 Compare a download with SHA256SUMS before use. Git must be installed separately.
 
@@ -27,7 +27,7 @@ Compare a download with SHA256SUMS before use. Git must be installed separately.
 | Linux x86-64 or ARM64 | `swai-linux-x86_64` or `swai-linux-arm64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | macOS Apple silicon or Intel | `swai-macos-arm64` or `swai-macos-x86_64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | Windows x86-64 | `swai-windows-x86_64.exe` | Rename to `swai.exe` and run `.\swai.exe --version` in PowerShell |
-| Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-0.1.1-py3-none-any.whl` |
+| Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-0.1.2-py3-none-any.whl` |
 
 The distribution name is `swai-worktree`. Once published, use `python -m pip install swai-worktree` in a dedicated environment. Another distribution installs a command named `swai`. For a source install run `python -m pip install .` inside a virtual environment. From a Git checkout run `swai init` to validate the target and print ready-to-use instructions for Claude Code, Codex and Cursor. The standalone script embeds the [agent guide](AGENTS.md). `swai init` works without adjacent files and writes nothing. Use `--target trunk` if needed.
 
