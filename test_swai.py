@@ -55,6 +55,20 @@ class Tests(unittest.TestCase):
     def cli(self, *args, **kw):
         return command(CLI, "-C", self.one, *args, **kw)
 
+    def test_every_command_and_option_has_help(self):
+        parser = swai["build_parser"]()
+        top = next(a for a in parser._actions if isinstance(a, swai["argparse"]._SubParsersAction))
+        self.assertEqual({a.dest for a in top._choices_actions}, set(top.choices))
+        for action in parser._actions:
+            if action is not top:
+                self.assertTrue(action.help, action.option_strings)
+        self.assertIn("examples:", parser.epilog)
+        for name, sub in top.choices.items():
+            self.assertTrue(sub.description, name)
+            for action in sub._actions:
+                self.assertTrue(action.help, (name, action.dest))
+        self.assertIn("overlap", command(CLI, "--help"))
+
     def test_standalone_init(self):
         script = self.one/CLI.name
         shutil.copy2(CLI, script)

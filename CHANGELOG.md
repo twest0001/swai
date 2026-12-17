@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Add help text, command descriptions and examples to swai --help
+
 ## 0.1.3
 
 - Add issue forms, pull request template, CONTRIBUTING and SECURITY policy

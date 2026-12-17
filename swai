@@ -1005,20 +1005,71 @@ class Parser(argparse.ArgumentParser):
         self.exit(1, f"{self.prog}: {message}\n")
 
 
-def main():
-    parser = Parser(description=__doc__)
-    parser.add_argument("--version", action="version", version="swai 0.1.3")
-    parser.add_argument("-C", type=Path, dest="root")
-    commands = parser.add_subparsers(required=True)
+COMMANDS = {
+    "init": ("print agent instructions for this repo",
+             "Check the target branch and print instructions to paste into Claude Code, Codex or Cursor. Writes nothing."),
+    "status": ("show worktree count, disk space and merge setup",
+               "Show this checkout's filesystem, free space, worktree count and merge settings."),
+    "merge-setup": ("show the suggested rerere merge settings",
+                    "Show the rerere settings and the proposed merge command. Changes nothing."),
+    "overlap": ("find files that peers or the target also changed",
+                "Scan recent commits and sibling worktrees for files you also changed. Add --precise to preview the merge."),
+    "before-write": ("check one file or line range before editing",
+                     "Check whether another worktree changed this file, or these lines, before you edit it."),
+    "report": ("summarize recent overlap checks",
+               "Summarize the local log of overlap checks and merges."),
+    "clean": ("list idle worktrees that could be removed (dry run)",
+              "List idle worktrees that are safe to remove. Dry run only: it never deletes anything."),
+    "backup": ("back up this checkout to a portable archive",
+               "Write a verified archive of this checkout and print its path. Keeps the latest five by default."),
+    "restore": ("restore an archive into a new directory",
+                "Restore a backup archive into a new checkout. Without --apply it only shows what it would do."),
+    "clone": ("copy this checkout with shared storage",
+              "Clone this checkout into a new directory using block cloning (APFS, ReFS or XFS). Without --apply it only previews."),
+    "adopt": ("move an idle workspace onto the shared volume",
+              "Back up an idle workspace and move it onto the shared XFS volume. Without --apply it only previews."),
+    "dedupe": ("share identical file data between checkouts",
+               "Share identical file data between this checkout and the peers you name (Linux, XFS or btrfs). Without --apply it only previews."),
+}
+
+EPILOG = """examples:
+  Print agent instructions for this repo:
+    %(prog)s init
+  Check a planned file against peers:
+    %(prog)s overlap --target main --peer -- src/a.py
+  Preview the merge before reporting ready:
+    %(prog)s overlap --target main --precise --check
+  Back up this checkout and print the archive path:
+    %(prog)s backup
+  Preview a restore, then restore into a new directory:
+    %(prog)s restore ARCHIVE NEW_DIR
+    %(prog)s restore ARCHIVE NEW_DIR --apply
+  Clone this checkout into a new directory:
+    %(prog)s clone ../copy --apply
+
+Run '%(prog)s COMMAND --help' for the options of one command."""
+
+APPLY = "make the change; without it, only preview"
+
+
+def build_parser():
+    parser = Parser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version="swai 0.1.4", help="show the version and exit")
+    parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
+                        help="run in this checkout instead of the current directory")
+    commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")
     for func in (init, status, merge_setup, overlap, before_write, report, backup, restore, clone, dedupe):
-        cmd = commands.add_parser(func.__name__.replace("_", "-"))
+        name = func.__name__.replace("_", "-")
+        short, long = COMMANDS[name]
+        cmd = commands.add_parser(name, help=short, description=long,
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
         cmd.set_defaults(func=func)
         if func in (overlap, before_write, report):
-            cmd.add_argument("--json", action="store_true")
+            cmd.add_argument("--json", action="store_true", help="print machine-readable JSON")
         if func == init:
-            cmd.add_argument("--target")
+            cmd.add_argument("--target", help="integration branch to name in the instructions (default: detected)")
         elif func == overlap:
-            cmd.add_argument("--hours", type=int, default=24)
+            cmd.add_argument("--hours", type=int, default=24, help="look back this many hours (default: 24)")
             cmd.add_argument("--target", help="limit recent commits to this branch or revision")
             cmd.add_argument("--peer", type=Path, nargs="?", action="append", default=[],
                              help="scan all sibling worktrees or specify one PATH")
@@ -1026,32 +1077,38 @@ def main():
             cmd.add_argument("--semantic", nargs=argparse.REMAINDER, metavar="COMMAND",
                              help="run a trusted command on a clean merged snapshot, last option")
             cmd.add_argument("--precise", action="store_true", help="preview a merge with working files")
-            cmd.add_argument("--check", action="store_true")
-            cmd.add_argument("paths", nargs="*")
+            cmd.add_argument("--check", action="store_true",
+                             help="exit 2 on a match, 1 on an error, 0 if clean")
+            cmd.add_argument("paths", nargs="*", help="repository-relative files you plan to edit (after --)")
         elif func == before_write:
-            cmd.add_argument("path")
-            cmd.add_argument("--lines")
-            cmd.add_argument("--check", action="store_true")
+            cmd.add_argument("path", help="repository-relative file you plan to edit")
+            cmd.add_argument("--lines", metavar="START-END", help="line range you plan to change, such as 12-18")
+            cmd.add_argument("--check", action="store_true", help="exit 2 on a match, 1 on an error, 0 if clean")
         elif func == report:
-            cmd.add_argument("--since", default="24h")
+            cmd.add_argument("--since", default="24h", metavar="Nh", help="time window in hours, such as 24h (default: 24h)")
         elif func == clone:
-            cmd.add_argument("destination", type=Path)
-            cmd.add_argument("--apply", action="store_true")
+            cmd.add_argument("destination", type=Path, help="new directory for the clone")
+            cmd.add_argument("--apply", action="store_true", help=APPLY)
         elif func == backup:
-            cmd.add_argument("--keep", type=int, default=5)
-            cmd.add_argument("--prune", action="store_true")
+            cmd.add_argument("--keep", type=int, default=5, help="archives to keep per checkout (default: 5)")
+            cmd.add_argument("--prune", action="store_true", help="only trim old archives to --keep; make no backup")
         elif func == restore:
             source = cmd.add_mutually_exclusive_group()
             source.add_argument("--base", type=Path, help="local clone containing the base commit")
             source.add_argument("--fetch-base", action="store_true",
                                 help="allow fetching the missing base from the archive's Git remote")
-            cmd.add_argument("archive", type=Path)
-            cmd.add_argument("destination", type=Path)
-            cmd.add_argument("--apply", action="store_true")
+            cmd.add_argument("archive", type=Path, help="archive printed by backup (use a trusted one)")
+            cmd.add_argument("destination", type=Path, help="new directory to restore into")
+            cmd.add_argument("--apply", action="store_true", help=APPLY)
         elif func == dedupe:
-            cmd.add_argument("--apply", action="store_true")
-            cmd.add_argument("--minimum", type=int, default=65536)
-            cmd.add_argument("peers", nargs="+", type=Path)
+            cmd.add_argument("--apply", action="store_true", help=APPLY)
+            cmd.add_argument("--minimum", type=int, default=65536, help="smallest file to share, in bytes (default: 65536)")
+            cmd.add_argument("peers", nargs="+", type=Path, help="other checkouts to share data with")
+    return parser
+
+
+def main():
+    parser = build_parser()
     argv = sys.argv[1:]
     if "--semantic" in argv:
         for option in ("--check", "--json"):
