@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Rewrite README opening with badges, results and quick start
+
 ## 0.1.4
 
 - Add help text, command descriptions and examples to swai --help

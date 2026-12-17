@@ -1054,7 +1054,7 @@ APPLY = "make the change; without it, only preview"
 
 def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--version", action="version", version="swai 0.1.4", help="show the version and exit")
+    parser.add_argument("--version", action="version", version="swai 0.1.5", help="show the version and exit")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")

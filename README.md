@@ -6,7 +6,31 @@
 
 # swai · Shared Worktree AI
 
-Preview a Git merge before submitting a branch, including your uncommitted edits and non-ignored untracked files. Save a verified backup of local work and run a trusted test command against the merged result before integration.
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/twest0001/swai)](https://github.com/twest0001/swai/releases/latest)
+[![CI](https://github.com/twest0001/swai/actions/workflows/ci.yml/badge.svg)](https://github.com/twest0001/swai/actions/workflows/ci.yml)
+
+swai lets several AI coding agents work in one Git repository safely. It warns when their edits clash before merging, keeps verified backups of local work, and lets workspaces share disk space with copy-on-write clones.
+
+Preview a Git merge before submitting a branch, including your uncommitted edits and non-ignored untracked files, and run a trusted test command against the merged result before integration.
+
+## Results
+
+Measured in one environment (Linux x86-64, Git 2.43, XFS with reflinks). Every figure comes from the [reproduction guide](REPORT.md), which explains how to rerun it. Your repositories, filesystems and agents will differ.
+
+- **Shared disk space.** The offline demo adds three checkouts of 50 one-MiB assets. All 157,286,400 bytes (150 MiB) were matched for sharing, and a second pass found nothing more to share. Free space rose from 1,713 MiB to 1,863 MiB, a net gain of 150 MiB with all four backup archives and the common base already counted.
+- **Cheap repeat backups.** A five-byte edit to 40 MiB of committed data produces a backup tar under 64 KiB. Three identical backups produce one tar.
+- **Small agent output.** `overlap --precise --check` prints 109 bytes (66 Claude tokens, 43 GPT tokens) and `before-write` prints 67 bytes (36 Claude, 24 GPT tokens).
+
+## Quick start
+
+1. **Download** the binary for your system from [Releases](https://github.com/twest0001/swai/releases), compare it with `SHA256SUMS`, rename it to `swai` and run `chmod +x swai`. Git must be installed.
+2. **Set up your repo.** Run `swai init` inside your Git repository. It writes nothing and prints instructions for Claude Code, Codex and Cursor. Paste them into `CLAUDE.md`, `AGENTS.md` or a Cursor rule.
+3. **Check before merging.** Run `swai overlap --target main --precise --check`. It exits 0 when the merge is clean and 2 on a conflict, and lists the files affected.
+
+Run `swai --help` for every command with examples. The [offline demo](examples/demo/README.md) walks three agents through a conflict, recovery and a clean merge.
+
+Questions and ideas are welcome in [Discussions](https://github.com/twest0001/swai/discussions). See [CONTRIBUTING.md](CONTRIBUTING.md) to help, and [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 ## Who it is for
 
@@ -18,7 +42,7 @@ Small repositories and single-agent sessions often have little overlap. Cloud-on
 
 ## Install
 
-**0.1.4 is tested on Linux x86-64 with ext4 and XFS.** macOS, Windows, Btrfs and ARM64 support is experimental. Builds for other platforms come from CI. We have no independent verification of those platforms or Btrfs.
+**0.1.5 is tested on Linux x86-64 with ext4 and XFS.** macOS, Windows, Btrfs and ARM64 support is experimental. Builds for other platforms come from CI. We have no independent verification of those platforms or Btrfs.
 
 Compare a download with SHA256SUMS before use. Git must be installed separately.
 
@@ -27,9 +51,9 @@ Compare a download with SHA256SUMS before use. Git must be installed separately.
 | Linux x86-64 or ARM64 | `swai-linux-x86_64` or `swai-linux-arm64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | macOS Apple silicon or Intel | `swai-macos-arm64` or `swai-macos-x86_64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | Windows x86-64 | `swai-windows-x86_64.exe` | Rename to `swai.exe` and run `.\swai.exe --version` in PowerShell |
-| Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-0.1.4-py3-none-any.whl` |
+| Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-0.1.5-py3-none-any.whl` |
 
-The distribution name is `swai-worktree`. Once published, use `python -m pip install swai-worktree` in a dedicated environment. Another distribution installs a command named `swai`. For a source install run `python -m pip install .` inside a virtual environment. From a Git checkout run `swai init` to validate the target and print ready-to-use instructions for Claude Code, Codex and Cursor. The standalone script embeds the [agent guide](AGENTS.md). `swai init` works without adjacent files and writes nothing. Use `--target trunk` if needed.
+The distribution name is `swai-worktree`. `swai-worktree` is not on PyPI yet, so install the wheel from Releases in a dedicated environment. Do not run `pip install swai`: another distribution installs a command with that name. For a source install run `python -m pip install .` inside a virtual environment. From a Git checkout run `swai init` to validate the target and print ready-to-use instructions for Claude Code, Codex and Cursor. The standalone script embeds the [agent guide](AGENTS.md). `swai init` works without adjacent files and writes nothing. Use `--target trunk` if needed.
 
 ## Try it from source
 
