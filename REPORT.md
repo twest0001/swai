@@ -2,6 +2,31 @@
 
 On Linux x86-64 with Git 2.43 and Python 3.12, use an isolated Python environment with PyYAML, setuptools, wheel and PyInstaller. With ext4 at `/tmp` and an empty 2 GiB XFS reflink loop mount, run `experiments/review_replay.sh MOUNT`. The script runs the public unit tests, both demos, interruption and clone checks, then builds and exercises each local package. No private repository or historical dataset is needed.
 
+## Measurements on a large game project
+
+These figures come from one large Unity project worked on by 20 to 30 agents at a time, measured in one private environment on Linux with Git 2.43 and XFS. The project and its history are private, so **you cannot rerun these numbers from this public tree**. The fixtures below and the [demo](examples/demo/README.md) are the reproducible part. Decimal units are used for GB. Your repositories, filesystems and agents will differ.
+
+### Conflict detection
+
+An isolated Git repository replayed 111 two-parent commits from two weeks of history. Default Git merging produced 75 clean merges and 36 conflicting merges.
+
+| Method | Conflicting merges flagged | Clean merges flagged | Conflicts missed |
+|---|---:|---:|---:|
+| Incoming paths against the target's previous 24 hours | 35 of 36 | 39 of 75 | 1 |
+| Merge preview using the final two parents | 36 of 36 | 0 of 75 | 0 |
+
+The merge preview flagged all 36 past conflicts with no false alarms. The second row reruns the same merge engine on the same inputs that defined the reference outcomes, so it checks consistency. It cannot establish performance on unfinished work or time saved. The path scan is the honest estimate of what an agent could see early: it caught 35 of 36 but also flagged 39 of 75 merges that were clean.
+
+Scans of two selected paths across 130 registered checkouts took 0.79, 0.71 and 0.77 seconds. Scans of 20 paths across 131 checkouts took 1.22, 1.27 and 1.42 seconds. That is 0.7 to 1.4 seconds. Repository size, local filters, history divergence and storage latency affect cost.
+
+### Disk space
+
+In an XFS image, three full checkout copies used 5.774 GB before sharing and 2.462 GB after, a 57.4% reduction. Ten live checkouts accounted for 21.36 GB of allocated file data on a shared image using 2.95 GB of host blocks, a difference of 18.41 GB before backup costs (about 18.40 GB after subtracting retained remote backup bytes). The sample excludes editor caches, separate editor copies and untracked content outside the checkouts.
+
+### Token use in controlled conflict tests
+
+Twelve paired trials used four small synthetic tasks in disposable Git repositories with Codex at low reasoning effort. Only the second agent is counted. Warned sessions used 18.7% fewer total tokens when the agent ran the check itself (117,905 fewer across 8 pairs) and 35.1% fewer when the check output was appended to the prompt (110,787 fewer across 4 pairs). All 12 blind runs hit a real rebase conflict and all 12 warned runs reordered cleanly. These are small tests. They cannot establish savings on large real conflicts, and cache behavior varies between sessions. No dollar saving is inferred.
+
 ## Sharing
 
 For just the storage measurement use `TMPDIR=MOUNT examples/demo/run-demo.sh`. The demo writes 50 one-MiB assets and creates three more checkouts. Matching all three additional copies gives 50 × 3 × 1,048,576 = 157,286,400 bytes. A second pass must find zero newly shared bytes. These counts compare physical extents and exclude Git metadata.

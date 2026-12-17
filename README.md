@@ -16,11 +16,15 @@ Preview a Git merge before submitting a branch, including your uncommitted edits
 
 ## Results
 
-Measured in one environment (Linux x86-64, Git 2.43, XFS with reflinks). Every figure comes from the [reproduction guide](REPORT.md), which explains how to rerun it. Your repositories, filesystems and agents will differ.
+Measured in one environment (Linux x86-64, Git 2.43, XFS with reflinks). All figures are from the [report](REPORT.md). The first four come from one large Unity project with 20 to 30 agents in a private environment and cannot be rerun from this repository. The demo figures can. Your repositories, filesystems and agents will differ.
 
-- **Shared disk space.** The offline demo adds three checkouts of 50 one-MiB assets. All 157,286,400 bytes (150 MiB) were matched for sharing, and a second pass found nothing more to share. Free space rose from 1,713 MiB to 1,863 MiB, a net gain of 150 MiB with all four backup archives and the common base already counted.
-- **Cheap repeat backups.** A five-byte edit to 40 MiB of committed data produces a backup tar under 64 KiB. Three identical backups produce one tar.
-- **Small agent output.** `overlap --precise --check` prints 109 bytes (66 Claude tokens, 43 GPT tokens) and `before-write` prints 67 bytes (36 Claude, 24 GPT tokens).
+- **Conflicts caught.** In a replay of 111 past merges, the merge preview flagged all 36 conflicts with 0 false alarms. A cheaper path scan caught 35 of 36 but also flagged 39 of 75 clean merges.
+- **Disk space.** Three checkout copies shrank from 5.77 GB to 2.46 GB (57%) on XFS. Across 10 live checkouts 18.4 GB was saved.
+- **Speed.** Overlap scans across 130 checkouts took 0.7 to 1.4 seconds.
+- **Tokens.** Agents given a conflict warning used 18.7% to 35.1% fewer tokens in small controlled tests.
+- **Demo: shared disk space.** The offline demo adds three checkouts of 50 one-MiB assets. All 157,286,400 bytes (150 MiB) were matched for sharing, and a second pass found nothing more to share. Free space rose from 1,713 MiB to 1,863 MiB, a net gain of 150 MiB with all four backup archives and the common base already counted.
+- **Demo: cheap repeat backups.** A five-byte edit to 40 MiB of committed data produces a backup tar under 64 KiB. Three identical backups produce one tar.
+- **Demo: small agent output.** `overlap --precise --check` prints 109 bytes (66 Claude tokens, 43 GPT tokens) and `before-write` prints 67 bytes (36 Claude, 24 GPT tokens).
 
 ## Quick start
 
@@ -42,7 +46,7 @@ Small repositories and single-agent sessions often have little overlap. Cloud-on
 
 ## Install
 
-**0.1.5 is tested on Linux x86-64 with ext4 and XFS.** macOS, Windows, Btrfs and ARM64 support is experimental. Builds for other platforms come from CI. We have no independent verification of those platforms or Btrfs.
+**0.1.6 is tested on Linux x86-64 with ext4 and XFS.** macOS, Windows, Btrfs and ARM64 support is experimental. Builds for other platforms come from CI. We have no independent verification of those platforms or Btrfs.
 
 Compare a download with SHA256SUMS before use. Git must be installed separately.
 
@@ -51,7 +55,7 @@ Compare a download with SHA256SUMS before use. Git must be installed separately.
 | Linux x86-64 or ARM64 | `swai-linux-x86_64` or `swai-linux-arm64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | macOS Apple silicon or Intel | `swai-macos-arm64` or `swai-macos-x86_64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | Windows x86-64 | `swai-windows-x86_64.exe` | Rename to `swai.exe` and run `.\swai.exe --version` in PowerShell |
-| Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-0.1.5-py3-none-any.whl` |
+| Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-0.1.6-py3-none-any.whl` |
 
 The distribution name is `swai-worktree`. `swai-worktree` is not on PyPI yet, so install the wheel from Releases in a dedicated environment. Do not run `pip install swai`: another distribution installs a command with that name. For a source install run `python -m pip install .` inside a virtual environment. From a Git checkout run `swai init` to validate the target and print ready-to-use instructions for Claude Code, Codex and Cursor. The standalone script embeds the [agent guide](AGENTS.md). `swai init` works without adjacent files and writes nothing. Use `--target trunk` if needed.
 

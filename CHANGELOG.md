@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Add anonymized large-project measurements to the public report and README
+
 ## 0.1.5
 
 - Rewrite README opening with badges, results and quick start
