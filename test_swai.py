@@ -1,0 +1,360 @@
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import struct
+import sys
+
+CLI = Path(__file__).with_name("swai").resolve()
+swai = runpy.run_path(str(CLI))
+
+
+def command(*args, code=0):
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode != code:
+        raise AssertionError((result.returncode, result.stdout, result.stderr))
+    return result.stdout
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="swai-test-"))
+        home = patch.dict(os.environ, HOME=str(self.base/"one"/".git"/"test-home"))
+        home.start()
+        self.addCleanup(home.stop)
+        self.one = self.base/"one"
+        self.two = self.base/"two"
+        command("git", "init", "-qb", "main", self.one)
+        self.git("config", "user.email", "example.invalid")
+        self.git("config", "user.name", "swai")
+        self.git("config", "core.hooksPath", "/dev/null")
+        (self.one/"a b").write_bytes(b"x"*80000)
+        (self.one/".gitignore").write_text("ignored\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        self.git("worktree", "add", "-qb", "peer", self.two)
+
+    def tearDown(self):
+        # Inventory and verify the disposable test root before cleanup.
+        preview = sorted(self.base.rglob("*"))
+        self.assertTrue(self.base.name.startswith("swai-test-"))
+        self.assertEqual(self.base.parent, Path(tempfile.gettempdir()))
+        self.assertTrue(all(p.relative_to(self.base).parts[0] in {"one", "two"}
+                            and not p.is_mount() for p in preview))
+        self.assertEqual(preview, sorted(self.base.rglob("*")))
+        shutil.rmtree(self.base)
+
+    def git(self, *args):
+        return command("git", "-C", self.one, *args)
+
+    def cli(self, *args, **kw):
+        return command(CLI, "-C", self.one, *args, **kw)
+
+    def test_standalone_init(self):
+        script = self.one/CLI.name
+        shutil.copy2(CLI, script)
+        self.assertEqual(command(script, "-C", self.one, "init"), (CLI.parent/"AGENTS.md").read_text())
+
+    def test_closed_pipe(self):
+        read, write = os.pipe()
+        os.close(read)
+        with os.fdopen(write, "wb") as stream:
+            result = subprocess.run([CLI, "-C", self.one, "report"], stdout=stream, stderr=subprocess.PIPE)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+
+    def test_plain_warning(self):
+        self.git("init", "-q", "nested")
+        with patch.dict(os.environ, SWAI_BACKUP_DIR=str(self.two/"vault"), SWAI_RCLONE_REMOTE=""):
+            result = subprocess.run([CLI, "-C", self.one, "backup"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr.splitlines(), ["swai: warning: skipping nested Git repository 'nested'"])
+
+    def test_init(self):
+        before = self.git("status", "--porcelain")
+        guide = self.cli("init")
+        self.assertEqual(guide, (CLI.parent/"AGENTS.md").read_text())
+        for value in ("Codex", "Claude Code", "Cursor", "--target main --precise"):
+            self.assertIn(value, guide)
+        self.assertEqual(self.git("status", "--porcelain"), before)
+
+    def test_documented_launcher(self):
+        guide = (CLI.parent/"AGENTS.md").read_text()
+        snippet = guide.split("```bash\n", 1)[1].split("```", 1)[0]
+        (self.one/"a b").write_text("upstream\n")
+        self.git("commit", "-qam", "upstream")
+        (self.two/"a b").write_text("local\n")
+        for wrapper, expected in [("", 0), ('swai() { command swai "$@" || true; return 2; }', 0),
+                                  ('swai() { return 1; }', 1)]:
+            proc = subprocess.run(["bash", "-ec", wrapper+"\n"+snippet], cwd=self.two,
+                    env=dict(os.environ, PATH=str(CLI.parent)+os.pathsep+os.environ["PATH"],
+                             path="a b", task="Original task"), capture_output=True, text=True)
+            self.assertEqual(proc.returncode, expected, proc.stderr)
+            if expected:
+                self.assertEqual(proc.stdout, "")
+            else:
+                self.assertTrue(proc.stdout.startswith("Original task\n"))
+                self.assertIn("Conflict 'a b'", proc.stdout)
+                self.assertIn("1 overlap(s)", proc.stdout)
+
+    def test_release_guide(self):
+        import yaml
+        workflow = yaml.safe_load((CLI.parent/".github/workflows/release.yml").read_text())
+        steps = workflow["jobs"]["build"]["steps"]
+        files = [step["with"]["path"] for step in steps if "upload-artifact" in step.get("uses","")]
+        self.assertIn("dist/AGENTS.md", "\n".join(files).splitlines())
+        verify = next(step["run"] for step in workflow["jobs"]["draft"]["steps"] if "run" in step)
+        self.assertIn("$count -eq 8", verify)
+        self.assertIn("AGENTS.md > SHA256SUMS", verify)
+
+    def test_overlap(self):
+        (self.one/"a b").write_text("local")
+        (self.two/"a b").write_text("peer")
+        self.assertIn("1 overlap", self.cli("overlap", "--peer", self.two))
+        command("git", "-C", self.two, "commit", "-qam", "peer")
+        self.assertIn("a b", self.cli("overlap", "--check", code=2))
+        self.assertIn("0 overlap", self.cli("overlap", "--target", "main"))
+        self.assertIn("1 overlap", self.cli("overlap", "--target", "peer"))
+        self.git("commit", "-qam", "local")
+        self.assertIn("0 overlap", self.cli("overlap", "other"))
+
+    def test_discovered_peers(self):
+        for name in ("a b", "new\nfile", "[literal]", "ignored"):
+            (self.one/name).write_text("mine")
+            (self.two/name).write_text("theirs")
+        command("git", "-C", self.two, "add", "a b")
+        index = Path(command("git", "-C", self.two, "rev-parse",
+                             "--absolute-git-dir").strip())/"index"
+        before = (index.stat().st_mtime_ns, index.read_bytes())
+        out = self.cli("overlap", "--target", "main", "--peer", "--peer",
+                       self.two, "--check", code=2)
+        self.assertIn("3 overlap", out)
+        self.assertIn("'two'  'new\\nfile'", out)
+        self.assertNotIn("'one'", out)
+        self.assertEqual(before, (index.stat().st_mtime_ns, index.read_bytes()))
+        self.assertIn("3 overlap", command(CLI, "-C", self.two, "overlap", "--peer"))
+
+    def test_planned_preview(self):
+        (self.two/"a b").write_text("incoming")
+        command("git", "-C", self.two, "commit", "-qam", "incoming")
+        out = self.cli("overlap", "--peer", "--precise", "--target", "peer", "--", "a b")
+        self.assertIn("1 overlap", out)
+        self.assertIn("0 conflicting", out)
+        row = json.loads(swai["log_path"]().read_text().splitlines()[-1])
+        self.assertEqual(row["paths"], [])
+        self.assertEqual(row["advisory"], ["a b"])
+
+    def test_precise(self):
+        (self.two/"a b").write_text("incoming\n")
+        command("git", "-C", self.two, "commit", "-qam", "incoming")
+        before = self.git("rev-parse", "HEAD")
+        (self.one/"a b").write_text("working\n")
+        index = (self.one/".git/index").read_bytes()
+        out = self.cli("overlap", "--precise", "--target", "peer", "--check", code=2)
+        self.assertRegex(out, r"Conflict 'a b'  1-\d+")
+        self.assertEqual(index, (self.one/".git/index").read_bytes())
+        self.assertEqual(before, self.git("rev-parse", "HEAD"))
+        self.git("commit", "-qam", "local")
+        self.assertIn("1 conflicting", self.cli("overlap", "--precise", "--head", "peer"))
+        self.assertIn("0 conflicting", self.cli("overlap", "--precise", "--head", "main"))
+        (self.one/"new file").write_text("one")
+        (self.two/"new file").write_text("two")
+        command("git", "-C", self.two, "add", ".")
+        command("git", "-C", self.two, "commit", "-qm", "new")
+        self.assertIn("2 conflicting", self.cli("overlap", "--precise", "--target", "peer"))
+
+    def test_semantic(self):
+        (self.two/"incoming").write_text("merged")
+        command("git", "-C", self.two, "add", ".")
+        command("git", "-C", self.two, "commit", "-qm", "incoming")
+        (self.one/"local").write_text("working")
+        script = ("from pathlib import Path; assert Path('incoming').read_text()=='merged'; "
+                  "assert Path('local').read_text()=='working'; Path('local').write_text('test')")
+        out = self.cli("overlap", "--target", "peer", "--semantic", sys.executable, "-c", script)
+        self.assertIn("Semantic check passed", out)
+        self.assertFalse((self.one/"incoming").exists())
+        self.assertEqual((self.one/"local").read_text(), "working")
+        self.cli("overlap", "--semantic", sys.executable, "-c", "exit(7)", code=3)
+        (self.one/"incoming").write_text("conflict")
+        self.cli("overlap", "--target", "peer", "--semantic", "never-run", code=2)
+
+    def test_before_write(self):
+        (self.two/"a b").write_text("change")
+        out = self.cli("before-write", "a b", "--lines", "1-1", "--check", code=2)
+        self.assertIn("1 intersecting hunk pair", out)
+        self.assertIn("0 intersecting hunk pair", self.cli("before-write", "a b", "--lines", "3-4"))
+        self.cli("before-write", "../outside", code=1)
+
+    def test_planned_path(self):
+        (self.two/"[literal]").touch()
+        (self.two/"l").touch()
+        out = self.cli("overlap", "--peer", "--", "[literal]")
+        self.assertIn("'two'  '[literal]'", out)
+        self.assertIn("1 overlap", out)
+        self.assertIn("0 overlap", self.cli("overlap", "--", "[literal]"))
+
+    def test_report(self):
+        for root in (self.one, self.two):
+            (root/"a b").write_text(root.name)
+            (root/"added").write_text("identical")
+        command(CLI, "-C", self.two, "overlap", "--peer", "--check", code=2)
+        log = swai["log_path"]()
+        row = json.loads(log.read_text())
+        self.assertEqual(row["branch"], "peer")
+        self.assertEqual(row["paths"], ["a b", "added"])
+        self.assertTrue(row["complete"])
+        self.assertEqual(row["committer_time"], int(self.git("show", "-s", "--format=%ct", "peer")))
+        row["time"] -= 10
+        log.write_text(json.dumps(row)+"\n")
+        for root in (self.one, self.two):
+            command("git", "-C", root, "add", ".")
+            command("git", "-C", root, "commit", "-qm", root.name)
+        command("git", "-C", self.one, "merge", "peer", code=1)
+        self.git("add", "a b")
+        self.git("commit", "-qm", "resolved")
+        with log.open("a") as out:
+            for branch in ("unrelated", "peer"):
+                print(json.dumps(dict(kind="merge", ts=row["time"]+5, branch=branch,
+                                      repository=row["repository"], conflicts=["a b"])), file=out)
+        result = self.cli("report", "--since", "24h")
+        self.assertIn("actual conflicting paths 2, warned beforehand 1", result)
+        self.assertIn("Train false alarms 1, unmatched warnings 0", result)
+        self.assertIn("Median advance warning 5.0 s", result)
+        self.assertIn("uncommitted moot rate 1/2 (50.0%)", result)
+        with log.open("w") as out:
+            print(json.dumps(row), file=out)
+            print(json.dumps(dict(kind="merge", ts=row["time"]+8, branch="peer",
+                                  repository=row["repository"], conflicts=[], rebased=True)), file=out)
+        self.assertIn("Possible conflicts avoided 1", self.cli("report"))
+        self.assertIn("2 path warnings", result)
+        self.assertIn("1 conflicting paths in Git replay, 1 warned", result)
+        self.assertIn("false alarms 1, unmatched warnings 0", result)
+        row["time"] -= 90000
+        log.write_text(json.dumps(row)+"\n")
+        self.assertIn("0 runs", self.cli("report"))
+        self.cli("report", "--since", "0h", code=1)
+
+    def test_committed_peer(self):
+        (self.two/"a b").write_text("peer")
+        command("git", "-C", self.two, "commit", "-qam", "peer")
+        self.assertIn("1 intersecting", self.cli("before-write", "a b", "--lines", "1-1", "--check", code=2))
+
+    def test_invalid_option(self):
+        self.cli("overlap", "--invalid-option", code=1)
+
+    def test_deleted_target(self):
+        self.git("branch", "gone")
+        self.git("branch", "-D", "gone")
+        result = subprocess.run([CLI, "-C", self.one, "overlap", "--target", "gone",
+                                 "--precise", "--check"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("fatal:", result.stderr)
+        self.assertNotIn("('git',", result.stderr)
+
+    def test_autocrlf(self):
+        self.git("config", "core.autocrlf", "true")
+        path = self.one/"f.txt"
+        path.write_text("a\nb\nc\nd\ne\nf\ng\nh\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        command("git", "-C", self.two, "merge", "--ff-only", "main")
+        (self.two/path.name).write_bytes(b"A\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh\r\n")
+        command("git", "-C", self.two, "commit", "-qam", "first")
+        path.write_bytes(b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nH\r\n")
+        self.cli("overlap", "--precise", "--target", "peer", "--check")
+        self.git("commit", "-qam", "last")
+        self.git("merge", "--no-edit", "peer")
+
+    def test_master_json(self):
+        self.git("branch", "-m", "master")
+        self.assertIn("0 conflicting", self.cli("overlap", "--precise"))
+        self.assertIn("0 merges", self.cli("report"))
+        for args in (("overlap", "--precise"), ("report",), ("before-write", "a b")):
+            self.assertIsInstance(json.loads(self.cli(*args, "--json")), dict)
+
+    def test_semantic_check_flag(self):
+        self.cli("overlap", "--semantic", sys.executable, "-c",
+                 "import sys; assert len(sys.argv)==1", "--check")
+
+    def test_missing_helper(self):
+        script = self.one/CLI.name
+        shutil.copy2(CLI, script)
+        result = subprocess.run([script, "-C", self.one, "backup"], capture_output=True, text=True)
+        self.assertIn("install", result.stderr)
+        self.assertIn("swai-archive", result.stderr)
+
+    def test_validate_all_dedupe_roots(self):
+        from types import SimpleNamespace
+        bad = self.two/"sub"
+        bad.mkdir()
+        args = SimpleNamespace(apply=True, peers=[self.two, bad], minimum=65536)
+        with patch.dict(swai["dedupe"].__globals__, fs=lambda p: "xfs",
+                        backup=lambda *a: self.fail("premature backup")):
+            with self.assertRaises(ValueError):
+                swai["dedupe"](self.one, args)
+
+    def test_log_rotation(self):
+        self.cli("overlap")
+        log = swai["log_path"]()
+        with log.open("ab") as out:
+            out.truncate(10*1024**2)
+        self.cli("overlap")
+        self.assertTrue(Path(str(log)+".1").exists())
+
+    def test_report_only(self):
+        config = (self.one/".git/config").read_bytes()
+        self.assertIn("Proposal only", self.cli("merge-setup"))
+        self.assertIn("2 registered", self.cli("status"))
+        self.assertEqual(config, (self.one/".git/config").read_bytes())
+
+    def test_dedupe(self):
+        self.assertIn("80000 bytes", self.cli("dedupe", self.two))
+        if swai["fs"](self.one) == "ext4":
+            self.cli("dedupe", self.two, "--apply", code=1)
+        self.assertFalse(os.path.samefile(self.one/"a b", self.two/"a b"))
+        (self.two/"a b").write_text("changed")
+        self.assertIn("0 candidates", self.cli("dedupe", self.two))
+        self.assertEqual((self.one/"a b").stat().st_size, 80000)
+
+    def test_portable(self):
+        vault = self.two/".vault"
+        dest = self.two/"restored"
+        (self.one/"a b").write_text("staged")
+        self.git("add", "a b")
+        (self.one/"a b").write_text("uncommitted")
+        (self.one/"untracked").write_text("extra")
+        with patch.dict(os.environ, SWAI_BACKUP_DIR=str(vault), SWAI_RCLONE_REMOTE=""):
+            archive = Path(self.cli("backup").strip())
+        self.assertIn("Dry run", self.cli("restore", archive, dest))
+        self.assertFalse(dest.exists())
+        self.cli("restore", archive, dest, "--apply")
+        self.assertEqual((dest/"a b").read_text(), "uncommitted")
+        self.assertEqual(command("git", "-C", dest, "show", ":a b"), "staged")
+        self.assertEqual((dest/"untracked").read_text(), "extra")
+        self.cli("restore", archive, dest, "--apply", code=1)
+        archive.write_bytes(b"bad")
+        self.cli("restore", archive, self.two/"corrupt", "--apply", code=1)
+        self.assertFalse((self.two/"corrupt").exists())
+
+    def test_backup_failure_prevents_ioctl(self):
+        from types import SimpleNamespace
+        args = SimpleNamespace(apply=True, peers=[self.two], minimum=65536)
+        with patch.dict(swai["dedupe"].__globals__, fs=lambda p: "xfs"), \
+                patch.dict(os.environ, SWAI_BACKUP_DIR=str(self.one/"bad")), \
+                patch("fcntl.ioctl") as ioctl:
+            with self.assertRaises(ValueError):
+                swai["dedupe"](self.one, args)
+            ioctl.assert_not_called()
+
+    def test_range(self):
+        offsets = []
+        def kernel(fd, op, buf, mutable):
+            offsets.append(struct.unpack_from("=Q", buf)[0])
+            struct.pack_into("=Qi", buf, 40, 4096, int(len(offsets) == 3))
+        with patch("fcntl.ioctl", kernel):
+            self.assertEqual(swai["share"](5, 6, 16384), 8192)
+        self.assertEqual(offsets, [0, 4096, 8192])

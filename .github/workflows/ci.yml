@@ -1,0 +1,131 @@
+name: swai
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ['3.10', '3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install PyYAML
+      - run: python -m unittest -v test_swai.py test_replay.py test_archive.py
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Interrupt the dedupe process and verify both restores
+        run: |
+          set -eu
+          scratch=$(mktemp -d)
+          mkdir "$scratch/volume"
+          truncate -s 1G "$scratch/image"
+          if ! command -v mkfs.xfs >/dev/null; then
+            sudo -n apt-get -q install -y xfsprogs || true
+          fi
+          if mkfs.xfs -m reflink=1 "$scratch/image" && sudo -n mount -o loop,nodev,nosuid "$scratch/image" "$scratch/volume"; then
+            trap 'sudo -n umount "$scratch/volume"' EXIT
+            sudo -n chown "$(id -u):$(id -g)" "$scratch/volume"
+            python experiments/recovery.py "$scratch/volume" --require-xfs
+          else
+            echo "Loop XFS unavailable. Testing recovery on independent copies."
+            python experiments/recovery.py "$scratch/volume"
+          fi
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run demo on reflink-enabled XFS
+        shell: bash
+        run: |
+          scratch=$(mktemp -d)
+          mkdir "$scratch/volume"
+          truncate -s 1G "$scratch/image"
+          if ! command -v mkfs.xfs >/dev/null; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y xfsprogs
+          fi
+          mkfs.xfs -m reflink=1 "$scratch/image"
+          sudo -n mount -o loop,nodev,nosuid "$scratch/image" "$scratch/volume"
+          trap 'sudo -n umount "$scratch/volume"' EXIT
+          sudo -n chown "$(id -u):$(id -g)" "$scratch/volume"
+          TMPDIR="$scratch/volume" examples/demo/run-demo.sh | tee "$scratch/demo.log"
+          grep -Fx 'Storage     shared on xfs' "$scratch/demo.log"
+  mac-clone:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python experiments/platform_check.py "$RUNNER_TEMP" --require-sharing
+      - name: Run demo on APFS
+        shell: bash
+        run: |
+          examples/demo/run-demo.sh | tee "$RUNNER_TEMP/demo.log"
+          grep -Fx 'Storage     cloned on APFS' "$RUNNER_TEMP/demo.log"
+  windows-clone:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test fallback and an isolated Dev Drive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python experiments/platform_check.py $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Fallback check failed' }
+          $vhd = Join-Path $env:RUNNER_TEMP ("swai-" + [guid]::NewGuid() + ".vhdx")
+          $commands = @(
+            "create vdisk file=""$vhd"" maximum=65536 type=expandable",
+            "select vdisk file=""$vhd""",
+            "attach vdisk"
+          )
+          $commands | diskpart.exe
+          try {
+            $disk = Get-DiskImage -ImagePath $vhd | Get-Disk
+            if ($disk.IsBoot -or $disk.IsSystem -or $disk.PartitionStyle -ne 'RAW') {
+              throw 'The disposable disk must be blank'
+            }
+            $disk | Initialize-Disk -PartitionStyle GPT
+            $part = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+            if ((Get-Command Format-Volume).Parameters.ContainsKey('DevDrive')) {
+              Format-Volume -DriveLetter $part.DriveLetter -DevDrive -Confirm:$false
+            } else {
+              Write-Warning 'Dev Drive unavailable on this runner. Testing ReFS directly.'
+              Format-Volume -DriveLetter $part.DriveLetter -FileSystem ReFS -Confirm:$false
+            }
+            $root = "$($part.DriveLetter):\"
+            python experiments/platform_check.py $root --require-sharing
+            if ($LASTEXITCODE) { throw 'ReFS block cloning check failed' }
+          } finally {
+            Dismount-DiskImage -ImagePath $vhd
+          }

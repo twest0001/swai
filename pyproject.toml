@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swai-worktree"
+version = "0.1.0"
+description = "Shared Worktree AI. Git merge previews and verified copy-on-write checkouts."
+requires-python = ">=3.10"
+readme = "README.md"
+license = {file = "LICENSE"}
+
+[project.scripts]
+swai = "swai_cli:entry"

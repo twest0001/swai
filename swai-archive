@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""Verified local snapshots and optional rclone uploads."""
+import sys
+import argparse
+import datetime
+if sys.platform != "win32":
+    import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import signal
+import subprocess
+import tarfile
+import tempfile
+import time
+
+
+HOME = Path.home()
+SETTINGS = HOME/".config/swai/site.json"
+SITE = json.loads(SETTINGS.read_text()) if SETTINGS.is_file() else {}
+STATE = HOME/".local/share/swai"
+MAX_BYTES = 2_500_000_000_000
+CACHE_DIRS = {"Library", "Temp", "Logs", "obj", ".vs", "UserSettings/Layouts"}
+
+
+def backup_volume():
+    volume = Path(os.environ.get("SWAI_BACKUP_DIR", STATE/"backups")).expanduser().resolve()
+    while not volume.exists():
+        volume = volume.parent
+    return volume
+
+
+def guard(extra=0):
+    reserve = SITE.get("reserve", 512_000_000)
+    deadline = time.monotonic() + SITE.get("guard_timeout", 60)
+    while True:
+        if shutil.disk_usage(backup_volume()).free < reserve + extra:
+            raise ValueError("insufficient free space on backup volume")
+        # The load threshold is a Linux host policy. macOS runners can
+        # exceed it throughout a clone even with plenty of free disk space.
+        if not sys.platform.startswith("linux") or not hasattr(os, "getloadavg"):
+            return
+        if os.getloadavg()[0] <= 30:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("load guard timed out")
+        time.sleep(min(2, remaining))
+
+
+def run(*cmd, cwd=None, env=None, data=None, codes=(0,)):
+    guard()
+    p = subprocess.run(cmd, cwd=cwd, env=env, input=data, capture_output=True, timeout=int(SITE.get("git_timeout", 3600)))
+    if p.returncode not in codes:
+        if cmd[0] == "git":
+            raise ValueError("git failed: "+os.fsdecode(p.stderr).strip())
+        raise ValueError(f"{cmd[0]} {cmd[1]} failed ({p.returncode})")
+    return p.stdout
+
+
+def git(root, *args, data=None, protocols=""):
+    env = {k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0",
+               GIT_LFS_SKIP_SMUDGE="1", GIT_ALLOW_PROTOCOL=protocols)
+    return run("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+               *args, cwd=root, env=env, data=data)
+
+
+def names(root, *args):
+    return {os.fsdecode(n) for n in git(root, *args).split(b"\0") if n}
+
+
+def digest(path, algorithm="sha256"):
+    with path.open("rb") as stream:
+        h = hashlib.new(algorithm)
+        for block in iter(lambda: stream.read(1024*1024), b""):
+            h.update(block)
+        return h.hexdigest()
+
+
+def warning(message):
+    print(f"swai: warning: {message}", file=sys.stderr)
+
+
+def manifest(root, published, quiet=False):
+    head = git(root, "rev-parse", "HEAD").strip().decode()
+    ref = git(root, "rev-parse", "--abbrev-ref", "HEAD").strip().decode()
+    tip = (published["oid"] if isinstance(published, dict) else
+           git(published, "rev-parse", "HEAD").strip().decode() if published else None)
+    if git(root, "ls-files", "-u", "-z"):
+        raise ValueError("unmerged index")
+    admin = Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+    if any((admin/p).exists() for p in ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD",
+                                      "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer")):
+        raise ValueError("Git operation in progress")
+    flags = {os.fsdecode(row[2:]):chr(row[0]) for row in
+             git(root, "ls-files", "-v", "-z").split(b"\0") if row}
+    skipped = {n for n, flag in flags.items() if flag == "S"}
+    if set(flags.values()) - {"H", "S"}:
+        raise ValueError("unsupported index flags")
+    modules = {os.fsdecode(row.split(b"\t", 1)[1]) for row in
+               git(root, "ls-files", "--stage", "-z").split(b"\0") if row.startswith(b"160000 ")}
+    sparse = admin/"info/sparse-checkout"
+    patterns = sparse.read_text() if sparse.is_file() else None
+    changed = names(root, "diff", "--name-only", "--no-renames", "-z", "HEAD")
+    changed |= names(root, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
+    version = root/"ProjectSettings/ProjectVersion.txt"
+    unity = (not (root/"Assets").is_symlink() and (root/"Assets").is_dir()
+             and not version.parent.is_symlink() and not version.is_symlink() and version.is_file())
+    records = dict.fromkeys(changed - modules)
+    empty = []
+    external = []
+    def visit(directory):
+        with os.scandir(directory) as entries:
+            children = list(entries)
+        if not children:
+            empty.append(directory.relative_to(root).as_posix())
+        for entry in children:
+            path = Path(entry.path)
+            name = path.relative_to(root).as_posix()
+            if entry.name == ".git":
+                continue
+            if name in modules:
+                if not quiet:
+                    warning(f"submodule {name!r}: index gitlink only, back up separately")
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if os.path.lexists(path/".git"):
+                    if not quiet:
+                        warning(f"skipping nested Git repository {name!r}")
+                elif not (unity and name in CACHE_DIRS and not any(n.startswith(name+"/") for n in flags)):
+                    visit(path)
+            elif name not in flags or name in changed or name in skipped:
+                if entry.is_symlink():
+                    records[name] = {"link":os.readlink(path)}
+                elif entry.is_file(follow_symlinks=False):
+                    if isinstance(published, dict) and name not in flags:
+                        external.append(name)
+                    st = entry.stat(follow_symlinks=False)
+                    records[name] = [digest(path), stat.S_IMODE(st.st_mode), st.st_size]
+                else:
+                    raise ValueError(f"unsupported file type {name!r}")
+    visit(root)
+    patch = git(root, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv",
+                "--cached", "--no-renames", "HEAD")
+    return dict(head=head, branch=ref, published=tip, files=records,
+                base=published if isinstance(published, dict) else None,
+                external=sorted(external),
+                group=hashlib.sha256(os.fsencode(root)).hexdigest(),
+                skipped=sorted(skipped), sparse=patterns, empty=sorted(empty),
+                patch=hashlib.sha256(patch).hexdigest()), patch
+
+
+def lfs_objects(root, meta):
+    refs = [meta["head"], "^"+meta["published"]] if meta["published"] else ["HEAD"]
+    ids = set(git(root, "rev-list", "--objects", "--no-object-names", *refs).splitlines())
+    # Check current pointers even when the entire tip is in the base.
+    current = {row.split()[1] for row in git(root, "ls-files", "-s", "-z").split(b"\0")
+               if row and not row.startswith(b"160000 ")}
+    ids.update(current)
+    for row in git(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z",
+                   "HEAD").split(b"\0")[::2]:
+        if row and row.split()[4] != b"D" and row.split()[1] != b"160000":
+            ids.add(row.split()[3])
+    if not ids:
+        return
+    info = git(root, "cat-file", "--batch-check", data=b"\n".join(ids)+b"\n")
+    small = [oid for row in info.splitlines() if row
+             for oid, kind, size in [row.split()] if kind == b"blob" and 100 <= int(size) <= 1024]
+    pointers = git(root, "cat-file", "--batch", data=b"\n".join(small)+b"\n") if small else b""
+    wanted = set(re.findall(rb"version https://git-lfs.github.com/spec/v1\noid sha256:([a-f0-9]{64})\n", pointers))
+    common = Path(os.fsdecode(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()))
+    for raw in sorted(wanted):
+        oid = raw.decode()
+        path = common/"lfs/objects"/oid[:2]/oid[2:4]/oid
+        if path.is_symlink() or not path.is_file() or digest(path) != oid:
+            warning(f"missing LFS object {oid}, preserving pointer only")
+            continue
+        yield oid, path
+
+
+def normalized(header):
+    header.uid = header.gid = header.mtime = 0
+    header.uname = header.gname = ""
+    if not header.isfile():
+        raise ValueError("file changed type during backup")
+    return header
+
+
+def object_ids(meta):
+    for name in meta.get("external", []):
+        oid = meta["files"][name][0]
+        if not re.fullmatch(r"[a-f0-9]{64}", oid):
+            raise ValueError("invalid payload digest")
+        yield oid
+
+
+def payload(directory, oid):
+    folder = directory/"objects"
+    path = folder/oid
+    if folder.is_symlink() or path.is_symlink():
+        raise ValueError("unsafe backup object")
+    return path
+
+
+def verify_object(path, oid):
+    if path.is_symlink() or not path.is_file() or digest(path) != oid:
+        raise ValueError(f"missing or corrupt backup object {oid}")
+
+
+def workspace_changed(name):
+    return ValueError(f"workspace changed during backup: {name}, pause edits and retry")
+
+
+def snapshot(root, published, tmp, state=None, lfs=None):
+    meta, patch = state or manifest(root, published)
+    external = set(meta.get("external", []))
+    if lfs is None:
+        lfs = list(lfs_objects(root, meta))
+    record = dict(meta, lfs=[oid for oid, _ in lfs])
+    # Publish only complete, verified objects. Never link the live checkout
+    # to the backup store, even for files which are already hard linked.
+    checked = set()
+    for name in sorted(external):
+        oid, _, size = meta["files"][name]
+        if oid in checked:
+            continue
+        checked.add(oid)
+        obj = payload(tmp.parent, oid)
+        if obj.is_file() and digest(obj) == oid:
+            continue
+        guard(size)
+        obj.parent.mkdir(mode=0o700, exist_ok=True)
+        stage = tmp/"payload"
+        try:
+            if (root/name).is_symlink():
+                raise workspace_changed(name)
+            with (root/name).open("rb") as src, stage.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                os.fsync(dst.fileno())
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError) as err:
+            raise workspace_changed(name) from err
+        if digest(stage) != oid:
+            raise workspace_changed(name)
+        stage.replace(obj)
+    bundle = tmp/"branch.bundle"
+    if not published:
+        git(root, "bundle", "create", str(bundle), "HEAD")
+        git(root, "bundle", "verify", str(bundle))
+    elif git(root, "rev-list", "-1", meta["head"], "^"+meta["published"]).strip():
+        git(root, "bundle", "create", str(bundle), "HEAD",
+            "^"+meta["published"])
+        git(root if isinstance(published, dict) else published, "bundle", "verify", str(bundle))
+    (tmp/"index.patch").write_bytes(patch)
+    (tmp/"manifest.json").write_text(json.dumps(record, sort_keys=True))
+    output = tmp/"snapshot.tar"
+    guard(sum(item[2] * (1 if name in external else 3)
+              for name, item in meta["files"].items() if isinstance(item, list)))
+    with tarfile.open(output, "x", dereference=False) as tar:
+        for path in (tmp/"manifest.json", tmp/"index.patch", bundle):
+            if path.exists():
+                tar.add(path, path.name, recursive=False, filter=normalized)
+        for name, info in sorted(meta["files"].items()):
+            if isinstance(info, list) and name not in external:
+                tar.inodes.clear()  # archive hard-linked working files independently
+                tar.add(root/name, "files/"+name, recursive=False, filter=normalized)
+        for oid, path in lfs:
+            guard(path.stat().st_size*3)
+            tar.add(path, "lfs/"+oid, recursive=False, filter=normalized)
+    current, current_patch = manifest(root, published, quiet=True)
+    if (current, current_patch) != (meta, patch):
+        before, after = meta["files"], current["files"]
+        for name in sorted(before.keys() | after.keys()):
+            if name not in before or name not in after or before[name] != after[name]:
+                raise workspace_changed(name)
+        raise workspace_changed("Git state or directories")
+    return output
+
+
+def drive(*args):
+    return run("rclone", "--bwlimit", "16M", "--retries", "2", *args)
+
+
+def staged_restore(output, dest, published, trial=False, store=None, fetch_base=False):
+    if dest.exists() or dest.is_symlink():
+        raise ValueError("restore requires a new destination")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+        stage = Path(folder).resolve()
+        checkout = stage/"checkout"
+        unpack(output, checkout, published, stage, trial, store, fetch_base)
+        if dest.exists() or dest.is_symlink():
+            raise ValueError("destination appeared during restore")
+        checkout.rename(dest)
+
+
+def safe_remote(url):
+    # Never archive embedded passwords, query strings or remote helpers.
+    if not isinstance(url, str) or any(c in url for c in "\r\n\0?#"):
+        return False
+    return (Path(url).is_absolute() or
+            bool(re.fullmatch(r"(?:https://|ssh://(?:git@)?)[a-zA-Z0-9.-]+(?::[0-9]+)?/[^@]+"
+                              r"|git@[a-zA-Z0-9.-]+:[^@]+|file:///[^@]+", url)))
+
+
+def attach_base(dest, base, override, fetch_base=False):
+    oid = base["oid"]
+    if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
+        raise ValueError("invalid base revision")
+    repo = override or Path(base["repository"])
+    try:
+        if not str(repo).startswith(("//", "\\\\")) and repo.is_dir():
+            git(repo, "cat-file", "-e", oid+"^{commit}")
+            objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+            (dest/".git/objects/info/alternates").write_bytes(objects)
+            return
+    except (OSError, ValueError):
+        pass
+    url = base.get("remote")
+    if fetch_base and override is None and safe_remote(url):
+        try:
+            git(dest, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                "--", url, oid, protocols="file:https:ssh")
+            git(dest, "cat-file", "-e", oid+"^{commit}")
+            return
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+    hint = ""
+    if not fetch_base and safe_remote(url):
+        hint = " or --fetch-base to allow the recorded Git remote"
+    raise ValueError(f"missing base {oid} in {str(repo)!r}, use "
+                     f"swai restore --base <another clone> ARCHIVE DEST --apply{hint}")
+
+
+def unpack(output, dest, published, tmp, trial=False, store=None, fetch_base=False):
+    with tarfile.open(output, "r:") as tar:
+        for member in tar:
+            name = Path(member.name)
+            if (not member.isfile() or name.is_absolute() or ".." in name.parts
+                    or ".git" in name.parts or not name.parts or
+                    (name.parts[0] not in {"files", "lfs"} and
+                     member.name not in {"manifest.json", "index.patch", "branch.bundle"})):
+                raise ValueError("unexpected archive entry")
+            path = tmp/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(member) as src, path.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+    meta = json.loads((tmp/"manifest.json").read_text())
+    external = dict(zip(meta.get("external", []), object_ids(meta)))
+    if external and not store:
+        raise ValueError("missing backup object directory")
+    base = meta.get("base")
+    if base and base.get("bundle"):
+        if not re.fullmatch(r"[a-f0-9]{64}", base["bundle"]):
+            raise ValueError("invalid base digest")
+        bundle = published/("base-"+base["bundle"]+".bundle")
+        if bundle.is_symlink() or digest(bundle) != base["bundle"]:
+            raise ValueError("invalid base bundle")
+    if not base and bool(meta["published"]) != bool(published):
+        raise ValueError("wrong archive base")
+    if any(Path(n).is_absolute() or ".." in Path(n).parts or ".git" in Path(n).parts
+           for n in [*meta["files"], *meta.get("empty", [])]):
+        raise ValueError("unsafe restore path")
+    dest.mkdir(mode=0o700)
+    git(dest, "init", "-q", "--template=", "-b", "restored" if meta["branch"] == "HEAD" else meta["branch"])
+    if base and base.get("bundle"):
+        git(dest, "bundle", "unbundle", str(bundle))
+    elif base:
+        attach_base(dest, base, published, fetch_base)
+    elif published:
+        objects = git(published, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        (dest/".git/objects/info/alternates").write_bytes(objects)
+    if (tmp/"branch.bundle").exists():
+        refs = git(dest, "bundle", "unbundle", str(tmp/"branch.bundle"))
+        for row in refs.splitlines():
+            oid, ref = row.split()
+            if ref.startswith(b"refs/heads/"):
+                git(dest, "update-ref", ref, oid)
+    git(dest, "update-ref", *(["--no-deref"] if meta["branch"] == "HEAD" else []), "HEAD", meta["head"])
+    if base and not trial and (dest/".git/objects/info/alternates").exists():
+        git(dest, "repack", "-a", "-d")
+        (dest/".git/objects/info/alternates").unlink()
+    git(dest, "read-tree", "HEAD")
+    patch = (tmp/"index.patch").read_bytes()
+    if hashlib.sha256(patch).hexdigest() != meta["patch"]:
+        raise ValueError("index checksum mismatch")
+    if patch:
+        git(dest, "apply", "--cached", "--binary", "-", data=patch)
+    for path in (tmp/"lfs").glob("*"):
+        oid = path.name
+        if digest(path) != oid:
+            raise ValueError("corrupt LFS object")
+        obj = dest/".git/lfs/objects"/oid[:2]/oid[2:4]/oid
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, obj)
+    if meta.get("sparse") is not None:
+        (dest/".git/info").mkdir(exist_ok=True)
+        (dest/".git/info/sparse-checkout").write_text(meta["sparse"])
+        git(dest, "config", "core.sparseCheckout", "true")
+    if meta.get("skipped"):
+        git(dest, "update-index", "--skip-worktree", "-z", "--stdin",
+            data=b"\0".join(map(os.fsencode, meta["skipped"]))+b"\0")
+    git(dest, "checkout-index", "--all")
+    # Remove old leaves first so either direction of a file/directory
+    # replacement works. Only prune directories which have become empty.
+    for name in sorted(meta["files"], key=lambda n: len(Path(n).parts), reverse=True):
+        target = dest/name
+        if target.parent.resolve() != target.parent:
+            continue
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+            for parent in target.parents:
+                if parent == dest:
+                    break
+                try:
+                    parent.rmdir()
+                except OSError:
+                    break
+    for name, info in meta["files"].items():
+        if info is None:
+            continue
+        target = dest/name
+        if target.parent.resolve() != target.parent or target.is_symlink():
+            raise ValueError("unsafe restore path")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(info, dict):
+            target.symlink_to(info["link"])
+            continue
+        if name in external:
+            source = payload(store, external[name])
+            if not source.is_file():
+                raise ValueError(f"missing backup object {external[name]}")
+            shutil.copyfile(source, target)
+        else:
+            shutil.copyfile(tmp/"files"/name, target)
+        target.chmod(info[1])
+        if digest(target) != info[0]:
+            raise ValueError("file verification failed")
+    for name in meta.get("empty", []):
+        target = dest/name
+        if target.resolve() != target:
+            raise ValueError("unsafe empty directory")
+        target.mkdir(parents=True, exist_ok=True)
+    if git(dest, "rev-parse", "HEAD").strip().decode() != meta["head"]:
+        raise ValueError("wrong restored revision")
+
+
+def history_base(root, directory, tmp):
+    # Pick a reachable common ancestor, including for detached worktrees.
+    common = Path(os.fsdecode(git(root, "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir").strip()))
+    remotes = git(root, "for-each-ref", "--format=%(objectname)", "refs/remotes").splitlines()
+    if remotes:
+        try:
+            oid = git(root, "merge-base", "HEAD", *remotes).strip().decode()
+            info = dict(oid=oid, repository=str(common))
+            names = git(root, "remote").decode().splitlines()
+            for remote in sorted(names, key=lambda n: n != "origin"):
+                refs = git(root, "for-each-ref", "--contains", oid, "refs/remotes/"+remote+"/")
+                if refs:
+                    url = os.fsdecode(git(root, "remote", "get-url", "--", remote).rstrip(b"\n"))
+                    if safe_remote(url):
+                        info["remote"] = url
+                        break
+            return info
+        except ValueError:
+            pass
+    for path in directory.glob("base-*.bundle"):
+        if path.is_symlink() or not re.fullmatch(r"base-[a-f0-9]{64}\.bundle", path.name):
+            continue
+        oid = git(root, "bundle", "list-heads", str(path), "HEAD").split()[0].decode()
+        try:
+            git(root, "merge-base", "--is-ancestor", oid, "HEAD")
+        except ValueError:
+            continue
+        return dict(oid=oid, bundle=path.stem[5:])
+    bundle = tmp/"initial.bundle"
+    oid = git(root, "rev-parse", "HEAD").strip().decode()
+    git(root, "bundle", "create", str(bundle), "HEAD")
+    git(root, "bundle", "verify", str(bundle))
+    checksum = digest(bundle)
+    bundle.replace(directory/("base-"+checksum+".bundle"))
+    return dict(oid=oid, bundle=checksum)
+
+
+def previous(directory, root):
+    group = hashlib.sha256(os.fsencode(root)).hexdigest()
+    for path in directory.glob("*.tar"):
+        if path.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}\.tar", path.name):
+            continue
+        try:
+            with tarfile.open(path, "r:") as tar:
+                member = tar.next()
+                if member.name == "manifest.json" and json.load(tar.extractfile(member)).get("group") == group:
+                    yield path
+        except (tarfile.TarError, OSError, ValueError, AttributeError):
+            continue
+
+
+def archive_record(path):
+    with tarfile.open(path, "r:") as tar:
+        return json.load(tar.extractfile("manifest.json"))
+
+
+def reusable(path, record, directory):
+    if not path or archive_record(path) != record or digest(path) != path.stem:
+        return False
+    base = record["base"]
+    if "bundle" in base:
+        verify_object(directory/("base-"+base["bundle"]+".bundle"), base["bundle"])
+    for oid in set(object_ids(record)):
+        obj = payload(directory, oid)
+        if not obj.is_file() or digest(obj) != oid:
+            return False  # Snapshot will atomically replace it from the source.
+    return True
+
+
+def prune_archives(directory, root, keep, sweep=False):
+    paths = sorted(previous(directory, root), key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    candidates = set()
+    for path in paths[keep:]:
+        candidates.update(object_ids(archive_record(path)))
+        path.unlink()
+    # Explicit pruning also collects objects published before an interruption.
+    objects = directory/"objects"
+    if sweep and not objects.is_symlink() and objects.is_dir():
+        candidates.update(p.name for p in objects.iterdir()
+                          if re.fullmatch(r"[a-f0-9]{64}", p.name)
+                          and not p.is_symlink() and p.is_file())
+    if candidates:
+        # Retain shared objects unless all remaining manifests can be read.
+        for path in directory.glob("*.tar"):
+            if path.is_symlink():
+                return len(paths[keep:])
+            try:
+                candidates.difference_update(object_ids(archive_record(path)))
+            except (tarfile.TarError, OSError, KeyError, TypeError, ValueError, AttributeError, IndexError):
+                return len(paths[keep:])
+        for oid in candidates:
+            payload(directory, oid).unlink(missing_ok=True)
+    return len(paths[keep:])
+
+
+def sync_directory(path):
+    if os.name == "nt":
+        return
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def portable_backup(root, keep=5, prune=False):
+    if keep < 1:
+        raise ValueError("keep must be positive")
+    os.umask(0o077)
+    directory = Path(os.environ.get("SWAI_BACKUP_DIR", STATE/"backups")).expanduser().resolve()
+    if directory.is_relative_to(root):
+        raise ValueError("choose a backup location outside the checkout")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt" and directory.stat().st_mode & 0o077:
+        raise ValueError("backup directory must be private (chmod 700)")
+    with tempfile.TemporaryDirectory(dir=directory) as folder, (directory/".lock").open("a") as lock:
+        if os.name != "nt":
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        elif sys.platform == "win32":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        if prune:
+            return f"Pruned {prune_archives(directory, root, keep, sweep=True)} archive(s)"
+        tmp = Path(folder)
+        base = history_base(root, directory, tmp)
+        state = manifest(root, base)
+        lfs = list(lfs_objects(root, state[0]))
+        record = dict(state[0], lfs=[oid for oid, _ in lfs])
+        newest = max(previous(directory, root), key=lambda p: p.stat().st_mtime_ns, default=None)
+        remote = os.environ.get("SWAI_RCLONE_REMOTE")
+        if reusable(newest, record, directory):
+            final = newest
+            checksum = final.stem
+        else:
+            output = snapshot(root, base, tmp, state, lfs)
+            staged_restore(output, tmp/"trial", directory if "bundle" in base else None,
+                           trial=True, store=directory)
+            checksum = digest(output)
+            final = directory/(checksum+".tar")
+            if not final.exists():
+                # Windows requires a writable handle for fsync. Close before rename.
+                with output.open("r+b") as stream:
+                    os.fsync(stream.fileno())
+                output.replace(final)
+            if final.is_symlink() or digest(final) != checksum:
+                raise ValueError("local backup verification failed")
+            if os.name != "nt":
+                if record["external"]:
+                    sync_directory(directory/"objects")
+                sync_directory(directory)
+        if remote:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+:[^\n]*", remote):
+                raise ValueError("expected named rclone remote")
+            target = remote.rstrip("/")+"/"+final.name
+            if "bundle" in base:
+                shared = directory/("base-"+base["bundle"]+".bundle")
+                drive("copyto", "--immutable", shared, remote.rstrip("/")+"/"+shared.name)
+            for oid in sorted(set(object_ids(record))):
+                drive("copyto", "--immutable", "--checksum", payload(directory, oid),
+                      remote.rstrip("/")+"/objects/"+oid)
+            drive("copyto", "--immutable", final, target)
+            drive("copyto", target, tmp/"roundtrip")
+            if digest(tmp/"roundtrip") != checksum:
+                raise ValueError("remote backup verification failed")
+        final.touch()
+        prune_archives(directory, root, keep)
+        return final
+
+
+def portable_restore(path, dest, base=None, fetch_base=False):
+    if dest.exists() or dest.is_symlink():
+        raise ValueError("restore requires a new destination")
+    if not re.fullmatch(r"[a-f0-9]{64}\.tar", path.name) or path.is_symlink():
+        raise ValueError("expected a SHA-256 named backup")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+        tmp = Path(folder)
+        output = tmp/"snapshot.tar"
+        shutil.copyfile(path, output)
+        if digest(output) != path.stem:
+            raise ValueError("backup verification failed")
+        with tarfile.open(output, "r:") as tar:
+            metadata = json.load(tar.extractfile("manifest.json"))
+        if (metadata.get("base") or {}).get("bundle"):
+            base = path.resolve().parent
+        staged_restore(output, dest, base, store=path.resolve().parent, fetch_base=fetch_base)

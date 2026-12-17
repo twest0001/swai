@@ -1,0 +1,98 @@
+name: Draft swai release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux-x86_64}
+          - {runner: ubuntu-24.04-arm, target: linux-arm64}
+          - {runner: macos-15, target: macos-arm64}
+          - {runner: macos-15-intel, target: macos-x86_64}
+          - {runner: windows-latest, target: windows-x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "pyinstaller>=6.10,<7" "setuptools>=68" wheel
+      - run: python tools/build_release.py ${{ matrix.target }}
+      - name: Smoke test native demo
+        if: runner.os != 'Windows'
+        run: |
+          export SWAI_BIN="$PWD/dist/swai-${{ matrix.target }}"
+          "$SWAI_BIN" --version
+          examples/demo/run-demo.sh
+      - name: Smoke test native fallback
+        if: runner.os == 'Windows'
+        run: |
+          $env:SWAI_BIN = (Resolve-Path dist/swai-windows-x86_64.exe).Path
+          & $env:SWAI_BIN --version
+          if ($LASTEXITCODE) { throw 'Version failed' }
+          python experiments/platform_check.py $env:RUNNER_TEMP
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: dist/swai-${{ matrix.target }}*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'linux-x86_64'
+        with:
+          name: python
+          path: |
+            dist/*.whl
+            dist/swai.pyz
+            dist/AGENTS.md
+          if-no-files-found: error
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify the version and inventory
+        run: |
+          set -eu
+          version="v$(python3 dist/swai.pyz --version | awk '{print $2}')"
+          cd dist
+          count=$(find . -type f | wc -l)
+          echo "Zipapp version $version, requested tag $GITHUB_REF_NAME"
+          echo "Found $count artifacts, expected 8"
+          find . -type f -print | sort
+          base=$GITHUB_REF_NAME
+          if [[ $base =~ ^(v[0-9]+[.][0-9]+[.][0-9]+)-rc[.][0-9]+$ ]]; then
+            base=${BASH_REMATCH[1]}
+          fi
+          [[ $base == "$version" ]] || { echo "::error::Version mismatch"; exit 1; }
+          [[ $count -eq 8 ]] || { echo "::error::Unexpected artifact count"; exit 1; }
+          for suffix in linux-x86_64 linux-arm64 macos-arm64 macos-x86_64 windows-x86_64.exe; do
+            test -s "swai-$suffix" || { echo "::error::Missing binary for $suffix"; exit 1; }
+          done
+          test -s "swai_worktree-${version#v}-py3-none-any.whl" || { echo "::error::Missing wheel"; exit 1; }
+          cmp AGENTS.md ../AGENTS.md
+          sha256sum swai-* swai_worktree-*.whl swai.pyz AGENTS.md > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
+          overwrite_files: false
+          body_path: CHANGELOG.md
+          fail_on_unmatched_files: true
+          files: dist/*
