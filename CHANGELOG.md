@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Add issue forms, pull request template, CONTRIBUTING and SECURITY policy
+
 ## 0.1.2
 
 - Reset SIGINT before the replay's interruption check so backgrounded runs still test it

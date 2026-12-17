@@ -1,0 +1,57 @@
+name: Bug report
+description: Something swai did that you did not expect
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For security problems use the private reporting link on the issue chooser instead.
+
+        **Do not attach or paste backup archives or `.env` files.** They can hold your unpublished work and secrets. Remove tokens, passwords, keys and private paths from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: swai version
+      description: Output of `swai --version`.
+      placeholder: swai 0.1.3
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and filesystem
+      description: For example Ubuntu 24.04 on ext4, or macOS 14 on APFS.
+    validations:
+      required: true
+  - type: input
+    id: git
+    attributes:
+      label: Git version
+      description: Output of `git --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Paste the output with secrets removed. Do not paste backup archives or `.env` contents.
+      render: text
