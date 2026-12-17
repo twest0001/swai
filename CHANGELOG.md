@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Preview only selected cherry-picks in integration order
+- Score exact integration pairs, suppress repeated alerts and label speculative train checks
+
 ## 0.1.0
 
 Tested on Linux x86-64 with ext4 and XFS. macOS, Windows, Btrfs and ARM64 support is experimental. Other platform builds come from CI. Those platforms and Btrfs have no independent verification.

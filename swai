@@ -220,6 +220,24 @@ def log_path():
     return Path(site().get("log", Path.home()/".local/share/swai/swai-log.jsonl"))
 
 
+def train_key(row):
+    return (row.get("repository"), row.get("event"), row.get("target"), row.get("head"),
+            tuple(row.get("picks", [])))
+
+
+def previous_preview(log, row):
+    for path in (log, Path(str(log)+".1")):
+        if path.is_file():
+            for line in reversed(path.read_bytes().splitlines()):
+                try:
+                    other = json.loads(line)
+                    if other.get("complete") and train_key(other) == train_key(row):
+                        return True
+                except (ValueError, AttributeError):
+                    continue
+    return False
+
+
 def record_overlap(root, started, matched, completed, args):
     log = log_path()
     log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -231,6 +249,7 @@ def record_overlap(root, started, matched, completed, args):
     row = dict(kind="overlap", committer_time=committed, tier="precise" if args.precise else "paths",
                event=os.environ.get("SWAI_EVENT", "manual"), target=getattr(args, "target_oid", None),
                onto=getattr(args,"onto",None), blocked_first=getattr(args,"blocked_first",None),
+               picks=getattr(args,"picks",[]),
                advisory=sorted(map(os.fsdecode, getattr(args, "advisory", ()))),
                dirty=getattr(args, "dirty", None), semantic=getattr(args, "semantic_result", None),
                time=time.time(), worktree=str(root), branch=branch, head=head,
@@ -240,6 +259,8 @@ def record_overlap(root, started, matched, completed, args):
     with Path(str(log)+".lock").open("a") as lock:
         if os.name != "nt":
             fcntl.flock(lock, fcntl.LOCK_EX)
+        if completed and args.head and row["event"] in {"train", "integration"}:
+            row["duplicate"] = args.duplicate = previous_preview(log, row)
         if log.exists() and log.stat().st_size >= 10*1024**2:
             log.replace(str(log)+".1")
         append_log(log, row)
@@ -262,14 +283,29 @@ def overlap(root, args):
             args.precise = True
         if args.head and not args.precise:
             raise ValueError("--head requires --precise")
-        (precise if args.precise else scan_overlap)(root, args, matched)
+        train = os.environ.get("SWAI_EVENT") if args.head and args.precise else None
+        if train in {"train", "integration"}:
+            with contextlib.redirect_stdout(io.StringIO()) as buffer:
+                precise(root, args, matched)
+        else:
+            (precise if args.precise else scan_overlap)(root, args, matched)
         completed = True
     finally:
         try:
             record_overlap(root, started, matched, completed, args)
         except (OSError, ValueError, subprocess.SubprocessError):
             print("swai: could not log overlap", file=sys.stderr)
+    if train in {"train", "integration"}:
+        if getattr(args, "duplicate", False):
+            print("Repeated preview of the same base and head. No new alert.")
+        elif train == "train":
+            for path in sorted(matched):
+                print(f"Advisory {os.fsdecode(path)!r}")
+            print(f"{len(matched)} advisory path(s) against a provisional base")
+        else:
+            print(buffer.getvalue(), end="")
     args.output = dict(paths=sorted(map(os.fsdecode, matched)), precise=args.precise,
+                       duplicate=getattr(args, "duplicate", False), provisional=train=="train",
                        ranges=getattr(args, "ranges", {}), semantic=getattr(args, "semantic_result", None),
                        onto=getattr(args,"onto",None), blocked_first=getattr(args,"blocked_first",None),
                advisory=sorted(map(os.fsdecode, getattr(args, "advisory", []))))
@@ -372,6 +408,24 @@ def semantic_check(root, tmp, target, head, tree, args):
     return result.returncode
 
 
+def pick_result(tmp, target, picks):
+    """Apply selected single-parent diffs in order in the scratch object database."""
+    tree = git(tmp, "rev-parse", target+"^{tree}").strip()
+    for pick in picks:
+        parents = value(tmp, "show", "-s", "--format=%P", pick).split()
+        if len(parents) != 1:
+            raise ValueError("pick previews require single-parent commits")
+        # Give the current tree the same parent as the picked commit. This
+        # forces merge-tree to use the diff's base, even on divergent branches.
+        left = value(tmp, "-c", "user.name=preview", "-c", "user.email=example.invalid",
+                     "commit-tree", tree, "-p", parents[0], "-m", "Integration preview")
+        previous = tree
+        tree, paths = merge_result(tmp, left, pick)
+        if paths or tree == previous:  # cherry-pick stops on conflicts and empty picks
+            break
+    return tree, paths
+
+
 def precise(root, args, matched):
     if args.paths or args.peer:
         if args.head:
@@ -406,7 +460,15 @@ def precise(root, args, matched):
             tree = value(tmp, "write-tree")
             head = value(tmp, "-c", "user.name=swai", "-c", "user.email=example.invalid",
                          "commit-tree", tree, "-p", head, "-m", "Uncommitted snapshot")
-        tree, paths = merge_result(tmp, target, head)
+        picks = os.environ.get("SWAI_PICK_COMMITS", "").split()
+        if picks and os.environ.get("SWAI_EVENT") == "integration":
+            if not args.head or picks[-1] != head or not all(
+                    re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", oid) for oid in picks):
+                raise ValueError("expected full pick hashes ending at --head")
+            args.picks = picks
+            tree, paths = pick_result(tmp, target, picks)
+        else:
+            tree, paths = merge_result(tmp, target, head)
         args.ranges = {}
         for path in sorted(paths):
             ranges = line_ranges(tmp, tree, path)
@@ -462,7 +524,8 @@ def observed_merges(rows, warnings, tier_rows, root):
         paths = set(paths)
         branch = branch.removeprefix("refs/heads/")
         eligible = {item for item in pending if item[0] < event_time(row)
-                    and item[1] == branch and branch != "HEAD"}
+                    and ((item[1] == branch and branch != "HEAD") or
+                         (item[2] and item[2] == row.get("head")))}
         conflicts += len(paths)
         warned += len(paths.intersection(item[3] for item in eligible))
         false += sum(item[3] not in paths for item in eligible)
@@ -520,6 +583,46 @@ def pair_summary(rows, merges):
                 matched=matched,false_alarms=false,pending=len(warnings)-matched-false)
 
 
+def integration_summary(rows, merges):
+    # Only the actual integration base establishes which heads were ahead.
+    previews = {}
+    repeats = 0
+    for row in sorted(rows, key=event_time):
+        if row.get("event") != "integration" or not row.get("complete"):
+            continue
+        key = (row.get("target"), row.get("head"))
+        if not all(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", x or "") for x in key):
+            continue
+        key += (tuple(row.get("picks", [])),)
+        if key in previews:
+            repeats += 1
+        else:
+            previews[key] = row
+    seen = set()
+    true = false = missed = matched = 0
+    leads = []
+    for m in sorted(merges, key=event_time):
+        key = (m.get("base"), m.get("head"), tuple(m.get("picks", [])))
+        paths = m.get("conflicts", m.get("conflict_paths"))
+        if not key[0] or key in seen or not isinstance(paths, list):
+            continue
+        seen.add(key)
+        prediction = previews.get(key)
+        if not prediction or event_time(prediction) >= event_time(m):
+            continue
+        matched += 1
+        alerts = set(prediction["paths"])
+        actual = set(paths)
+        true += len(alerts & actual)
+        false += len(alerts - actual)
+        missed += len(actual - alerts)
+        if alerts & actual:
+            leads.append(event_time(m) - event_time(prediction))
+    return dict(heads=len(seen), matched=matched, true=true, false=false, missed=missed,
+                duplicates=repeats, precision=true/(true+false) if true+false else None,
+                median_seconds=statistics.median(leads) if leads else None)
+
+
 def triage(since=0):
     path = Path.home()/".config/swai/superseded.json"
     batches = json.loads(path.read_text()) if path.is_file() else []
@@ -558,11 +661,13 @@ def report(root, args):
         retired, _ = triage()
         rows = [r for r in rows if r.get("head") not in retired and
                 not (r.get("event") in {"commit-peer", "train-peer"} and r.get("target") in retired)]
+    integration = integration_summary(rows, merges)
+    provisional = {train_key(r) for r in rows if r.get("event")=="train" and r["complete"]}
     peer = pair_summary(rows, merges)
     legacy = sum(r.get("event")=="commit-peer" for r in rows)
     # Pair outcomes need the two exact revisions in train order. They are
     # not predictions about a single incoming branch against main.
-    rows = [r for r in rows if r.get("event") not in {"commit-peer","train-peer"}]
+    rows = [r for r in rows if r.get("event") not in {"commit-peer","train-peer","integration","train"}]
     warnings = [(r["time"], r["branch"], r["head"], p) for r in rows for p in r["paths"]]
     pending = set(warnings)
     repo = Path(site()["published"]) if managed else root
@@ -616,9 +721,16 @@ def report(root, args):
     print(f"Ordered peers | {peer['pairs']} unique pairs, {peer['blocked_first']} blocked first, "
           f"{peer['warnings']} warnings, {peer['matched']} matched, {peer['false_alarms']} false alarms, "
           f"{peer['pending']} pending. Earlier direct comparisons excluded {legacy}")
+    score = integration["precision"]
+    precision = f"{score:.1%}" if score is not None else "unavailable"
+    print(f"Integration | {integration['matched']}/{integration['heads']} exact pairs matched, "
+          f"{integration['true']} true, {integration['false']} false, {integration['missed']} missed, "
+          f"precision {precision}, {integration['duplicates']} repeats, "
+          f"{len(provisional)} provisional pairs advisory only")
     if reviewed:
         print(f"Candidate triage | {len(excluded)} false candidates of {reviewed} reviewed")
-    args.output = dict(false_candidates=len(excluded), reviewed_candidates=reviewed,
+    args.output = dict(integration=integration, provisional_pairs=len(provisional),
+                       false_candidates=len(excluded), reviewed_candidates=reviewed,
                        ordered_peers=peer,branch=branch_name, runs=len(rows), warnings=len(warnings),
                        merges=count, conflicts=conflicts, warned=warned, skipped=skipped,
                        false_alarms=false, unmatched=len(pending), semantic=dict(semantic))
@@ -895,7 +1007,7 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(description=__doc__)
-    parser.add_argument("--version", action="version", version="swai 0.1.0")
+    parser.add_argument("--version", action="version", version="swai 0.1.1")
     parser.add_argument("-C", type=Path, dest="root")
     commands = parser.add_subparsers(required=True)
     for func in (init, status, merge_setup, overlap, before_write, report, backup, restore, clone, dedupe):

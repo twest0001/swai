@@ -197,6 +197,51 @@ class Tests(unittest.TestCase):
         self.assertIn("1 overlap", out)
         self.assertIn("0 overlap", self.cli("overlap", "--", "[literal]"))
 
+    def test_picked_commits_skip_unselected_conflicting_ancestor(self):
+        for root in (self.one, self.two):
+            (root/"a b").write_text(root.name)
+            command("git", "-C", root, "commit", "-qam", root.name)
+        parent = self.git("rev-parse","peer").strip()
+        (self.two/"new").write_text("addition")
+        command("git","-C",self.two,"add","new")
+        command("git","-C",self.two,"commit","-qm","addition")
+        tip = self.git("rev-parse","peer").strip()
+        def preview(picks):
+            with patch.dict(os.environ,SWAI_EVENT="integration",SWAI_PICK_COMMITS=picks):
+                return self.cli("overlap","--precise","--target","main","--head",tip)
+        self.assertIn("Conflict",preview(""))
+        self.assertIn("0 conflicting",preview(tip))
+        self.assertIn("Conflict",preview(parent+" "+tip))
+        self.assertEqual(self.git("status","--porcelain").strip(),"")
+        self.git("cherry-pick",tip)
+        self.assertEqual((self.one/"new").read_text(),"addition")
+
+    def test_exact_train_pairs(self):
+        for root in (self.one, self.two):
+            (root/"a b").write_text(root.name)
+            command("git", "-C", root, "commit", "-qam", root.name)
+        base = self.git("rev-parse","main").strip()
+        head = self.git("rev-parse","peer").strip()
+        def preview(event):
+            with patch.dict(os.environ,SWAI_EVENT=event):
+                return self.cli("overlap","--precise","--target",base,"--head",head[:10])
+        self.assertIn("Advisory",preview("train"))
+        self.assertNotIn("Conflict",preview("train"))
+        self.assertIn("Conflict",preview("integration"))
+        self.assertIn("No new alert",preview("integration"))
+        rows = [json.loads(line) for line in swai["log_path"]().read_text().splitlines()]
+        self.assertEqual(len(rows),4)
+        actual = dict(kind="merge",branch="other-name",head=head,base=base,
+                      time=rows[-1]["time"]+1,conflict_paths=["a b"])
+        measure = swai["integration_summary"]
+        self.assertEqual(measure(rows,[dict(actual,base=head)])["matched"],0)
+        self.assertEqual(measure(rows,[dict(actual,time=1)])["matched"],0)
+        self.assertEqual(measure(rows[:2],[actual])["matched"],0)
+        result = measure(rows,[actual,actual])
+        self.assertEqual((result["matched"],result["true"],result["duplicates"]),(1,1,1))
+        self.assertEqual(result["precision"],1)
+        self.assertEqual(measure(rows,[dict(actual,conflict_paths=[])])["false"],1)
+
     def test_report(self):
         for root in (self.one, self.two):
             (root/"a b").write_text(root.name)
