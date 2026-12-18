@@ -1,6 +1,10 @@
 # swai-store: backups, restore, clone and dedupe
 
-`swai-store` is the storage add-on for swai. It is a separate command from the conflict preview, and it is optional. In the single-file builds run it as `swai store ...`. The older `swai backup`, `swai restore`, `swai clone` and `swai dedupe` still work and print a deprecation note on standard error. Set `SWAI_NO_DEPRECATION_NOTE=1` to silence the note.
+`swai-store` is the storage add-on for swai. It is a separate program and package from the conflict preview, and it is optional: the `swai` program, the `swai-worktree` wheel and the `swai.pyz` zipapp contain none of its code.
+
+**Install.** Use the `swai-store.pyz` zipapp or the `swai_store-VERSION-py3-none-any.whl` wheel from the release, or Homebrew (which installs both programs). The wheel needs `swai-worktree` of the same version and installs the `swai-store` command. In a checkout of the repository keep `swai-store` and `swai-archive` beside `swai`.
+
+**How `swai` finds it.** `swai store ...`, the older `swai backup`, `swai restore`, `swai clone` and `swai dedupe`, and `swai warm --apply` look for the add-on beside the script, then as the Python module `swai_store`, then as `swai-store` on `PATH` (or the program named by `SWAI_STORE`). Where one is found they run it: the older names also print a deprecation note on standard error (set `SWAI_NO_DEPRECATION_NOTE=1` to silence it), and their options and output are the same as before. Where none is found they print that the swai-store add-on is not installed and exit 1. `swai warm` without `--apply`, `swai sharing`, the previews and every other `swai` command need no add-on; without it `swai warm` reports `storage sharing: not checked` and JSON `"sharing": null`.
 
 Cloning and block sharing are **Linux-first**. In-place `dedupe --apply` needs Linux x86-64 on XFS or Btrfs with reflinks, and the Linux ARM64 build does not support it. Fresh clones have experimental APFS and ReFS support. Backup and restore work on every platform swai runs on.
 

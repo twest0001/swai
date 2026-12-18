@@ -13,6 +13,7 @@ import sys
 CLI = Path(__file__).with_name("swai").resolve()
 STORE = CLI.with_name("swai-store")
 swai = runpy.run_path(str(CLI))
+store = swai["store_tools"]()   # the swai-store module, bound to this core
 
 
 def command(*args, code=0):
@@ -127,8 +128,19 @@ class Tests(unittest.TestCase):
         files = [step["with"]["path"] for step in steps if "upload-artifact" in step.get("uses","")]
         self.assertIn("dist/AGENTS.md", "\n".join(files).splitlines())
         verify = next(step["run"] for step in workflow["jobs"]["draft"]["steps"] if "run" in step)
-        self.assertIn("$count -eq 8", verify)
+        # 5 native programs, 2 wheels (swai-worktree, swai-store), 2 zipapps, the agent guide.
+        self.assertIn("$count -eq 10", verify)
         self.assertIn("AGENTS.md > SHA256SUMS", verify)
+        self.assertIn("swai_store-*.whl", verify)
+        self.assertIn("swai-store.pyz", verify)
+        python = next(step["with"]["path"] for step in steps
+                      if step.get("with", {}).get("name") == "python")
+        for name in ("dist/*.whl", "dist/swai.pyz", "dist/swai-store.pyz"):
+            self.assertIn(name, python.splitlines())
+        release = next(step["with"]["files"] for step in workflow["jobs"]["draft"]["steps"]
+                       if "gh-release" in step.get("uses", ""))
+        for name in ("dist/swai_store-*.whl", "dist/swai-*", "dist/swai_worktree-*.whl"):
+            self.assertIn(name, release.splitlines())
 
     def test_overlap(self):
         (self.one/"a b").write_text("local")
@@ -523,21 +535,70 @@ class Tests(unittest.TestCase):
         self.assertIn("backup", command(CLI, "store", "--help"))
 
     def test_missing_helper(self):
-        script = self.one/CLI.name
-        shutil.copy2(CLI, script)
-        result = subprocess.run([script, "-C", self.one, "backup"], capture_output=True, text=True)
+        # The archive helper missing: the store says what to install.
+        folder = self.two/"bin"
+        folder.mkdir()
+        for name in (CLI.name, STORE.name):
+            shutil.copy2(CLI.with_name(name), folder/name)
+        result = subprocess.run([folder/STORE.name, "-C", self.one, "backup"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
         self.assertIn("install", result.stderr)
         self.assertIn("swai-archive", result.stderr)
+
+    def test_core_runs_without_the_store(self):
+        """The core program alone: checks work, storage commands say what to install."""
+        folder = self.two/"core-only"
+        folder.mkdir()
+        script = folder/CLI.name
+        shutil.copy2(CLI, script)
+        env = dict(os.environ, PATH=os.defpath, SWAI_NO_DEPRECATION_NOTE="")
+        env.pop("SWAI_STORE", None)
+
+        def swai(*args):
+            return subprocess.run([sys.executable, script, "-C", self.one, *args], capture_output=True,
+                                  text=True, env=env)
+        self.assertEqual(swai("overlap", "--target", "main").returncode, 0)
+        self.assertEqual(swai("claim", "list").returncode, 0)
+        warm = swai("warm", self.one, self.two)
+        self.assertEqual(warm.returncode, 1)   # not a Unity project, but not a storage failure either
+        for command in (("backup",), ("restore", "a", "b"), ("clone", "x"), ("dedupe", "y"), ("store", "backup")):
+            result = swai(*command)
+            self.assertEqual(result.returncode, 1, command)
+            self.assertIn("swai-store add-on", result.stderr)
+            self.assertIn("not installed", result.stderr)
+            self.assertNotIn("deprecated", result.stderr)
+            self.assertEqual(result.stdout, "")
+        # No storage code is loaded or even named by the core's imports.
+        code = script.read_text()
+        for stored in ("def dedupe(", "def block_clone(", "def backup(", "def restore(", "def clone("):
+            self.assertNotIn(stored, code)
+
+    def test_core_hands_commands_to_a_program_on_path(self):
+        """A swai-store program elsewhere (a zipapp, another environment) still serves swai backup."""
+        folder = self.two/"core-only"
+        folder.mkdir()
+        script = folder/CLI.name
+        shutil.copy2(CLI, script)
+        (folder/"elsewhere").mkdir()
+        fake = folder/"elsewhere/swai-store"
+        fake.write_text("#!/bin/sh\necho \"store got: $@\"\nexit 3\n")
+        fake.chmod(0o755)
+        for argv in (["backup", "--keep", "2"], ["store", "backup", "--keep", "2"]):
+            result = subprocess.run([sys.executable, script, "-C", self.one, *argv], capture_output=True,
+                                    text=True, env=dict(os.environ, SWAI_STORE=str(fake)))
+            self.assertEqual(result.returncode, 3)
+            self.assertIn("store got: -C", result.stdout)
+            self.assertIn("backup --keep 2", result.stdout)
 
     def test_validate_all_dedupe_roots(self):
         from types import SimpleNamespace
         bad = self.two/"sub"
         bad.mkdir()
         args = SimpleNamespace(apply=True, peers=[self.two, bad], minimum=65536)
-        with patch.dict(swai["dedupe"].__globals__, fs=lambda p: "xfs",
+        with patch.dict(store["dedupe"].__globals__, fs=lambda p: "xfs",
                         backup=lambda *a: self.fail("premature backup")):
             with self.assertRaises(ValueError):
-                swai["dedupe"](self.one, args)
+                store["dedupe"](self.one, args)
 
     def test_log_rotation(self):
         self.cli("overlap")
@@ -592,11 +653,11 @@ class Tests(unittest.TestCase):
     def test_backup_failure_prevents_ioctl(self):
         from types import SimpleNamespace
         args = SimpleNamespace(apply=True, peers=[self.two], minimum=65536)
-        with patch.dict(swai["dedupe"].__globals__, fs=lambda p: "xfs"), \
+        with patch.dict(store["dedupe"].__globals__, fs=lambda p: "xfs"), \
                 patch.dict(os.environ, SWAI_BACKUP_DIR=str(self.one/"bad")), \
                 patch("fcntl.ioctl") as ioctl:
             with self.assertRaises(ValueError):
-                swai["dedupe"](self.one, args)
+                store["dedupe"](self.one, args)
             ioctl.assert_not_called()
 
     def test_range(self):
@@ -605,5 +666,5 @@ class Tests(unittest.TestCase):
             offsets.append(struct.unpack_from("=Q", buf)[0])
             struct.pack_into("=Qi", buf, 40, 4096, int(len(offsets) == 3))
         with patch("fcntl.ioctl", kernel):
-            self.assertEqual(swai["share"](5, 6, 16384), 8192)
+            self.assertEqual(store["share"](5, 6, 16384), 8192)
         self.assertEqual(offsets, [0, 4096, 8192])

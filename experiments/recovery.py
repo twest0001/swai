@@ -12,7 +12,8 @@ CLI = Path(__file__).resolve().parents[1]/"swai"
 
 
 def interrupt(roots, xfs):
-    api = runpy.run_path(str(CLI))
+    core = runpy.run_path(str(CLI))
+    api = core["store_tools"]()   # the swai-store module, bound to this core
     namespace = api["dedupe"].__globals__
     if not xfs:
         # Keep the actual backup path. Simulate the first range completion
@@ -29,7 +30,7 @@ def interrupt(roots, xfs):
 
     namespace["share"] = first_range
     sys.argv = [str(CLI), "store", "-C", str(roots[0]), "dedupe", str(roots[1]), "--apply"]
-    api["main"]()
+    core["main"]()
 
 
 def check(folder, xfs):

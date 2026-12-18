@@ -18,6 +18,8 @@ from unittest.mock import patch
 CLI = Path(__file__).with_name("swai").resolve()
 swai = runpy.run_path(str(CLI))
 G = swai["warm"].__globals__
+store = swai["store_tools"]()   # the swai-store module: block_clone, can_reflink, the editor run
+S = store["warm_apply"].__globals__
 
 LOG = """\
 Asset Pipeline Refresh (id=fcc021666e1d06c569aa6549d8a97a3e): Total: 46.147 seconds - Initiated by InitialRefreshV2(ForceSynchronousImport)
@@ -36,7 +38,7 @@ def xfs_root():
         if candidate and os.access(candidate, os.W_OK):
             base = Path(tempfile.mkdtemp(prefix="swai-warm-", dir=candidate))
             try:
-                if swai["can_reflink"](base, base):
+                if store["can_reflink"](base, base):
                     return base
             except OSError:
                 pass
@@ -106,7 +108,7 @@ class Warm(unittest.TestCase):
         self.src = project(self.base, "src")
         library(self.src)
         self.dst = project(self.base, "dst")
-        patcher = patch.dict(G, block_clone=copy_clone)
+        patcher = patch.dict(S, block_clone=copy_clone)
         patcher.start()
         self.addCleanup(patcher.stop)
         # Editor logs from --verify land inside the test folder and go with it.
@@ -173,7 +175,7 @@ class Warm(unittest.TestCase):
     def test_refuses_where_sharing_is_impossible(self):
         def fail(src, dst, st=None):
             raise OSError(errno.EXDEV, "Invalid cross-device link")
-        with patch.dict(G, block_clone=fail):
+        with patch.dict(S, block_clone=fail):
             with self.assertRaisesRegex(ValueError, "cannot share storage"):
                 self.clone()
             self.assertFalse((self.dst/"Library").exists())
@@ -190,7 +192,7 @@ class Warm(unittest.TestCase):
                 raise OSError(errno.EIO, "disk error")
             shutil.copy2(src, dst)
         # The probe in can_reflink uses the same function, so allow it to pass.
-        with patch.dict(G, block_clone=flaky):
+        with patch.dict(S, block_clone=flaky):
             with self.assertRaises(OSError):
                 self.clone()
         self.assertFalse((self.dst/"Library").exists())
@@ -203,7 +205,7 @@ class Warm(unittest.TestCase):
                 data = data[:-1] + bytes([data[-1] ^ 1])
             Path(dst).write_bytes(data)
             shutil.copystat(src, dst)
-        with patch.dict(G, block_clone=bad):
+        with patch.dict(S, block_clone=bad):
             with self.assertRaisesRegex(ValueError, "verification failed"):
                 self.clone()
         self.assertFalse((self.dst/"Library").exists())
@@ -216,7 +218,7 @@ class Warm(unittest.TestCase):
             if len(count) == 3:
                 (self.src/"Library/ArtifactDB").write_bytes(b"changed under us")
             count.append(1)
-        with patch.dict(G, block_clone=touching):
+        with patch.dict(S, block_clone=touching):
             with self.assertRaises(ValueError):
                 self.clone()
         self.assertFalse((self.dst/"Library").exists())
@@ -304,7 +306,7 @@ class Warm(unittest.TestCase):
     def test_macos_clones_the_whole_folder_in_one_call(self):
         def native(src, dst):
             shutil.copytree(src, dst, symlinks=True)
-        with patch("sys.platform", "darwin"), patch.dict(G, clone_dir_native=native, fs=lambda p: "apfs"):
+        with patch("sys.platform", "darwin"), patch.dict(S, clone_dir_native=native, fs=lambda p: "apfs"), patch.dict(G, fs=lambda p: "apfs"):
             out, _ = self.clone()
         self.assertFalse((self.dst/"Library/Temp").exists())
         self.assertFalse((self.dst/"Library/EditorInstance.json").exists())
@@ -314,7 +316,7 @@ class Warm(unittest.TestCase):
         shutil.rmtree(self.dst/"Library")
         def unavailable(src, dst):
             raise OSError(errno.ENOTSUP, "no clonefile")
-        with patch("sys.platform", "darwin"), patch.dict(G, clone_dir_native=unavailable, fs=lambda p: "apfs"):
+        with patch("sys.platform", "darwin"), patch.dict(S, clone_dir_native=unavailable, fs=lambda p: "apfs"), patch.dict(G, fs=lambda p: "apfs"):
             self.clone()
         self.assertTrue((self.dst/"Library/ArtifactDB").exists())
 
@@ -341,11 +343,11 @@ class Warm(unittest.TestCase):
         self.assertEqual(caught.exception.code, 2)
 
     def test_parse_log(self):
-        row = swai["parse_unity_log"](LOG % (12, 7, 3, 2))
+        row = store["parse_unity_log"](LOG % (12, 7, 3, 2))
         self.assertEqual((row["imports"], row["imports_actual"], row["cache_server"]), (12, 7, 2))
         self.assertEqual((row["compile_ms"], row["reloads"]), (6313, 1))
         self.assertTrue(row["quit_clean"])
-        self.assertIsNone(swai["parse_unity_log"]("nothing useful")["imports"])
+        self.assertIsNone(store["parse_unity_log"]("nothing useful")["imports"])
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "FIEMAP is Linux only")

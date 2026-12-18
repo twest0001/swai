@@ -12,7 +12,9 @@ from tools import update_formula
 ROOT = Path(__file__).resolve().parent
 FORMULA = ROOT/"packaging/homebrew/Formula/swai.rb"
 DIGEST = "ab"*32
-SUMS = f"{'cd'*32}  swai-linux-x86_64\n{DIGEST}  swai.pyz\n{'ef'*32}  AGENTS.md\n"
+STORE_DIGEST = "12"*32
+SUMS = (f"{'cd'*32}  swai-linux-x86_64\n{DIGEST}  swai.pyz\n{STORE_DIGEST}  swai-store.pyz\n"
+        f"{'ef'*32}  AGENTS.md\n")
 
 
 def cli_version():
@@ -27,6 +29,7 @@ class FormulaTemplateTests(unittest.TestCase):
     def test_template_matches_this_version(self):
         version = cli_version()
         self.assertIn(f"/releases/download/v{version}/swai.pyz", self.text)
+        self.assertIn(f"/releases/download/v{version}/swai-store.pyz", self.text)
 
     def test_has_what_brew_audit_expects(self):
         for needle in ('desc "', 'homepage "https://github.com/', 'license "Apache-2.0"',
@@ -35,13 +38,19 @@ class FormulaTemplateTests(unittest.TestCase):
         self.assertNotIn("\n  version ", self.text)  # brew reads it from the URL
         self.assertLess(len(re.search(r'desc "(.*)"', self.text)[1]), 80)
         self.assertIsNone(re.search(r'desc "(?i:an?|the|swai)\b', self.text))
+        # One url and checksum for swai.pyz, one pair inside the swai-store resource.
         self.assertEqual(self.text.count("\n  url "), 1)
         self.assertEqual(self.text.count("\n  sha256 "), 1)
+        self.assertEqual(self.text.count("\n    url "), 1)
+        self.assertEqual(self.text.count("\n    sha256 "), 1)
+        self.assertIn('resource "swai-store" do', self.text)
 
     def test_installs_both_commands_and_runs_the_same_checks(self):
         self.assertIn('(bin/"swai")', self.text)
         self.assertIn('(bin/"swai-store")', self.text)
-        self.assertRegex(self.text, r'swai\.pyz" store "\$@"')
+        # The core program holds no storage code: swai-store is its own zipapp, and swai finds it.
+        self.assertRegex(self.text, r'swai-store\.pyz" "\$@"')
+        self.assertRegex(self.text, r'SWAI_STORE="#\{bin\}/swai-store" exec .*swai\.pyz" "\$@"')
         self.assertIn("--check", self.text)
 
     def test_python_dependency_is_one_version(self):
@@ -69,7 +78,7 @@ class FormulaTemplateTests(unittest.TestCase):
             self.assertRegex(call, r'^\s*"[^" ]+"(, "[^"]*")*$')
         # Heredocs use EOS like the rest of Homebrew; stanzas in Homebrew's order.
         self.assertEqual(set(re.findall(r"<<~(\w+)", self.text)), {"EOS"})
-        order = ["desc ", "homepage ", "url ", "sha256 ", "license ", "depends_on ", "def install",
+        order = ["desc ", "homepage ", "url ", "sha256 ", "license ", "depends_on ", "resource ", "def install",
                  "def caveats", "test do"]
         positions = [self.text.index("\n  "+word) for word in order]
         self.assertEqual(positions, sorted(positions))
@@ -81,8 +90,11 @@ class FormulaTemplateTests(unittest.TestCase):
             base = Path(folder).resolve()
             shim = base/"bin"
             shim.mkdir()
-            for name, prefix in (("swai", ""), ("swai-store", "store ")):
-                (shim/name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT/"swai"}" {prefix}"$@"\n')
+            # The same two programs the formula installs: swai (which finds swai-store) and swai-store.
+            store = next(p for p in (ROOT/"swai-store", ROOT/"swai-store") if p.exists())
+            (shim/"swai").write_text(f'#!/bin/sh\nSWAI_STORE="{shim/"swai-store"}" exec "{sys.executable}" "{ROOT/"swai"}" "$@"\n')
+            (shim/"swai-store").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{store}" "$@"\n')
+            for name in ("swai", "swai-store"):
                 (shim/name).chmod(0o755)
             testpath = base/"testpath"
             testpath.mkdir()
@@ -133,11 +145,15 @@ class RenderTests(unittest.TestCase):
         self.assertIn('formula_opt_bin("python@', text)
         self.assertEqual(len(text.splitlines()), len(self.template.splitlines()))
         old, new = self.template.splitlines(), text.splitlines()
-        self.assertEqual(sum(a != b for a, b in zip(old, new)), 2)
+        self.assertEqual(sum(a != b for a, b in zip(old, new)), 4)
+        self.assertIn('url "https://github.com/twest0001/swai/releases/download/v0.4.2/swai-store.pyz"', text)
+        self.assertIn(f'sha256 "{STORE_DIGEST}"', text)
 
     def test_local_url_for_testing(self):
-        text = update_formula.render(self.template, "v0.1.0", SUMS, "file:///tmp/dist/swai.pyz")
+        text = update_formula.render(self.template, "v0.1.0", SUMS, "file:///tmp/dist/swai.pyz",
+                                     "file:///tmp/dist/swai-store.pyz")
         self.assertIn('url "file:///tmp/dist/swai.pyz"', text)
+        self.assertIn('url "file:///tmp/dist/swai-store.pyz"', text)
 
     def test_rendering_twice_is_stable(self):
         once = update_formula.render(self.template, "v0.4.2", SUMS)
@@ -150,7 +166,9 @@ class RenderTests(unittest.TestCase):
 
     def test_checksum_must_be_present_once_and_valid(self):
         for sums in ("", f"{'ab'*32}  swai-macos-arm64\n", f"{DIGEST}  swai.pyz\n{DIGEST}  swai.pyz\n",
-                     "abc  swai.pyz\n", f"{'zz'*32}  swai.pyz\n"):
+                     "abc  swai.pyz\n", f"{'zz'*32}  swai.pyz\n",
+                     f"{DIGEST}  swai.pyz\n",   # no swai-store.pyz line
+                     f"{DIGEST}  swai.pyz\n{STORE_DIGEST}  swai-store.pyz\n{STORE_DIGEST}  swai-store.pyz\n"):
             with self.assertRaises(ValueError, msg=sums):
                 update_formula.render(self.template, "v0.1.0", sums)
         self.assertEqual(update_formula.checksum(f"{DIGEST.upper()} *swai.pyz\n"), DIGEST)

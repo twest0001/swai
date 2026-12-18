@@ -115,13 +115,13 @@ The conflict preview needs no reflinks and works on any filesystem Git runs on. 
 | macOS or Linux with Homebrew | the `swai.pyz` release asset, via the tap | `brew install twest0001/swai/swai` |
 | Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai-worktree` |
 
-Homebrew installs the release `swai.pyz` with Homebrew's Python and Git and checks its checksum. It installs both `swai` and `swai-store`. The formula lives in [packaging/homebrew](packaging/homebrew); each release also carries it as the `swai.rb` asset. Compare a download with `SHA256SUMS` before use. Git must be installed separately, except with Homebrew. Install from PyPI with `pip install swai-worktree` (in a virtual environment or with `pipx install swai-worktree`). The PyPI name is `swai-worktree`; the command stays `swai`. Do not run `pip install swai`: that is a different package on PyPI that installs a command with the same name. The wheel installs both `swai` and `swai-store`. The single-file builds run the add-on as `swai store ...`. For a source install run `python -m pip install .` inside a virtual environment. The standalone script embeds the [agent guide](AGENTS.md), and `swai init` works without adjacent files.
+Homebrew installs the release `swai.pyz` with Homebrew's Python and Git and checks its checksum. It installs both `swai` and `swai-store`, from two release files (`swai.pyz` and `swai-store.pyz`). The formula lives in [packaging/homebrew](packaging/homebrew); each release also carries it as the `swai.rb` asset. Compare a download with `SHA256SUMS` before use. Git must be installed separately, except with Homebrew. Install from PyPI with `pip install swai-worktree` (in a virtual environment or with `pipx install swai-worktree`). The PyPI name is `swai-worktree`; the command stays `swai`. Do not run `pip install swai`: that is a different package on PyPI that installs a command with the same name. The `swai-worktree` wheel, the zipapp and the native programs carry the preview, claims, hooks and MCP server and **no storage code**: backups, restore, clones and dedupe are the separate `swai-store` add-on (the `swai_store-VERSION` wheel and `swai-store.pyz` of each release, installed next to `swai`). Without it, `swai backup` and the other storage commands print what to install and exit 1. For a source install run `python -m pip install .` inside a virtual environment. The standalone script embeds the [agent guide](AGENTS.md), and `swai init` works without adjacent files.
 
-From source, keep `swai-archive`, `swai-store` and `swai-agent` beside `swai`, run it from a checkout or select one with `-C`, and on Windows use `python swai`. Python 3.10 or newer and Git with `merge-tree --write-tree` support are required.
+From source, keep `swai-agent` beside `swai` (and `swai-store` with `swai-archive` for the storage commands), run it from a checkout or select one with `-C`, and on Windows use `python swai`. Python 3.10 or newer and Git with `merge-tree --write-tree` support are required.
 
 ## swai-store: the storage add-on
 
-`swai-store` is a separate command (and `swai store ...` in the single-file builds) for teams that keep many large checkouts on one machine. The old `swai backup`, `restore`, `clone` and `dedupe` still work and print a deprecation note on standard error. Set `SWAI_NO_DEPRECATION_NOTE=1` to silence it.
+`swai-store` is a separate program and package for teams that keep many large checkouts on one machine. `swai` itself holds none of its code. When `swai-store` is installed (beside the script, in the same Python environment, on `PATH` or named by `SWAI_STORE`), `swai store ...`, the old `swai backup`, `restore`, `clone` and `dedupe`, and `swai warm --apply` run it; the old names print a deprecation note on standard error. Set `SWAI_NO_DEPRECATION_NOTE=1` to silence it. Without it they exit 1 and say to install it.
 
 - **More agents on the same machine.** Checkouts that share file blocks cost little extra disk, so a new agent workspace can be ready in seconds instead of a full copy. In the measurements a fourth reflink copy of a 2 GB checkout took 1.4 seconds and added about 7 MB.
 - **Safe to try.** Every backup is verified by a trial restore before anything is shared, and clone and dedupe refuse to proceed without a verified backup. Without `--apply` they only preview.
@@ -158,14 +158,13 @@ The CLI never deletes a workspace, overwrites an existing restore destination, p
 - Jujutsu (`jj`) workspaces: list them with `swai worktrees` and preview overlaps between workspaces and changes ([docs](docs/JUJUTSU.md)). Git stays the default.
 - Unity awareness in the preview: `.meta` files travel with their asset, duplicate GUIDs and orphaned `.meta` files are flagged, and UnityYAMLMerge says whether a conflicted scene or prefab would resolve ([docs](docs/UNITY.md)).
 - Warm copy-on-write cloning of a Unity Library or Unreal DerivedDataCache into each new workspace (`swai warm`).
-- Verified backups, restore, clone and dedupe in the `swai-store` add-on.
+- Verified backups, restore, clone and dedupe in the `swai-store` add-on, which is its own package and release file. The `swai` program, wheel and zipapp ship without the storage code ([docs](docs/STORAGE.md)).
+- Declared intent: `swai claim` announces the files, lines or symbols you are about to edit, and `before-write`, the hooks and the MCP server warn when another worktree has claimed them ([docs](docs/CLAIMS.md)).
+- Git LFS lock awareness: `before-write` and `overlap` warn on binaries that a peer changed and on files locked in Git LFS by someone else ([how the warnings work](#how-the-warnings-work)).
 
 **Planned, in no fixed order and with no dates**
 
-- Declared intent, so agents announce files or symbols before editing.
-- Git LFS lock awareness: warn on locked or already-changed binaries.
 - Plastic SCM and Perforce only if users who run them ask.
-- Moving more of the code between `swai` and `swai-store` so the preview ships without the storage code.
 
 Ideas and votes are welcome in [Discussions](https://github.com/twest0001/swai/discussions).
 

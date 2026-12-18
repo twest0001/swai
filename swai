@@ -98,6 +98,71 @@ Keep destructive steps in dry-run mode until authorized. Never delete a checkout
 """
 
 
+# The storage half (backups, restore, clones, dedupe, the writing half of warm) lives in swai-store.
+# This file never needs it: the preview, claims, hooks, MCP server and read-only checks run alone.
+# The commands below keep working from here when swai-store is installed, and say what to install when not.
+STORE_COMMANDS = ("backup", "restore", "clone", "dedupe")
+STORE_CACHE = {}
+
+
+def store_tools():
+    """The swai-store module (its globals), or None when it is not installed.
+    Looked for beside this script first, then as the installed module swai_store."""
+    if "tools" not in STORE_CACHE:
+        beside = Path(__file__).resolve().with_name("swai-store")
+        tools = None
+        if beside.is_file():
+            tools = runpy.run_path(str(beside))
+        else:
+            try:
+                import swai_store
+                tools = vars(swai_store)
+            except ImportError:
+                pass
+        if tools:
+            tools["bind"](globals())
+        STORE_CACHE["tools"] = tools
+    return STORE_CACHE["tools"]
+
+
+def missing_store(what):
+    return ValueError(f"{what} needs the swai-store add-on, which is not installed. "
+                      "Install swai-store (the swai-store.pyz or swai_store wheel from the release, "
+                      "or brew install twest0001/swai/swai) and run it again. The overlap, claim, hook and "
+                      "MCP commands do not need it. See docs/STORAGE.md")
+
+
+def store_main(argv, what):
+    """Run swai-store with these arguments: in this process, or as the swai-store program on PATH
+    (SWAI_STORE names another one). Raises when there is none."""
+    tools = store_tools()
+    if tools:
+        return tools["main"](argv)
+    program = os.environ.get("SWAI_STORE") or shutil.which("swai-store")
+    if not program:
+        raise missing_store(what)
+    # A zipapp is run by a Python; this program may itself be a native build that has none of its own.
+    command = [program]
+    if program.endswith((".pyz", ".py")):
+        command = [shutil.which("python3") or shutil.which("python") or sys.executable, program]
+    code = subprocess.run([*command, *argv]).returncode
+    if code:
+        sys.exit(code)
+
+
+def command_index(argv):
+    """Where the command word is in an argument list: after any -C ROOT, or None."""
+    skip = False
+    for i, word in enumerate(argv):
+        if skip:
+            skip = False
+        elif word == "-C":
+            skip = True
+        elif not word.startswith("-"):
+            return i
+    return None
+
+
 def agent_tools():
     module = Path(__file__).resolve().with_name("swai-agent")
     if not module.is_file():
@@ -2080,243 +2145,6 @@ def unity_preview(tmp, args, target, head, tree, stages):
     unity_merged_guids(tmp, args, tree, changed, set(stages))
 
 
-def files(root, minimum):
-    # Generate candidates from index identity only. The kernel checks actual data.
-    for entry in git(root, "ls-files", "--stage", "-z").split(b"\0"):
-        if not entry:
-            continue
-        fields, name = entry.split(b"\t", 1)
-        mode, oid, stage = fields.split()
-        if mode not in (b"100644", b"100755") or stage != b"0":
-            continue
-        path = root / os.fsdecode(name)
-        try:
-            st = path.lstat()
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        if (stat.S_ISREG(st.st_mode) and st.st_size >= minimum and st.st_nlink == 1
-                and path.resolve() == path):
-            yield (st.st_dev, oid, st.st_size), path, st
-
-
-def shared_ranges(fd, size):
-    # Linux FS_IOC_FIEMAP, synchronous mapping. Ignore holes, unknown
-    # physical addresses, delayed allocation and encoded extents.
-    start = 0
-    while start < size:
-        buf = bytearray(32 + 56*128)
-        struct.pack_into("=QQIIII", buf, 0, start, size-start, 1, 0, 128, 0)
-        fcntl.ioctl(fd, 0xc020660b, buf, True)
-        count, = struct.unpack_from("=I", buf, 20)
-        if not count:
-            return
-        for i in range(count):
-            logical, physical, length, flags = struct.unpack_from("=QQQ16xI", buf, 32+56*i)
-            if logical+length <= start:
-                raise ValueError("invalid filesystem extent")
-            start = logical+length
-            if flags & 0x2000 and not flags & 0x0e:
-                yield logical, min(start, size), physical-logical
-        if flags & 1:
-            return
-
-
-def shared_bytes(src, dst, size):
-    left, right = shared_ranges(src, size), shared_ranges(dst, size)
-    a, b = next(left, None), next(right, None)
-    total = 0
-    while a and b:
-        if a[2] == b[2]:
-            total += max(0, min(a[1], b[1])-max(a[0], b[0]))
-        if a[1] <= b[1]:
-            a = next(left, None)
-        else:
-            b = next(right, None)
-    return total
-
-
-def share(src, dst, size):
-    # Linux <linux/fs.h>, x86_64. FIDEDUPERANGE can process partial ranges.
-    offset = 0
-    while offset < size:
-        buf = bytearray(struct.pack("=QQHHIqQQiI", offset, size-offset, 1, 0, 0,
-                                    dst, offset, 0, 0, 0))
-        fcntl.ioctl(src, 0xc0189436, buf, True)
-        done, result = struct.unpack_from("=Qi", buf, 40)
-        if result == 1:
-            break
-        if result or not done:
-            raise OSError(f"dedupe status {result}, progress {done}")
-        offset += done
-    return offset
-
-
-def block_clone(src, dst, st=None):
-    import ctypes
-    if sys.platform == "darwin":
-        libc = ctypes.CDLL(None, use_errno=True)
-        if libc.clonefile(os.fsencode(src), os.fsencode(dst), 0):
-            raise OSError(ctypes.get_errno(), "APFS clonefile unavailable")
-    elif sys.platform == "win32":
-        import msvcrt
-        from ctypes import wintypes
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = lambda f: msvcrt.get_osfhandle(f.fileno())
-        class Extents(ctypes.Structure):
-            _fields_ = [("source", wintypes.HANDLE), ("from_offset", ctypes.c_int64),
-                        ("to_offset", ctypes.c_int64), ("length", ctypes.c_int64)]
-        ioctl = kernel.DeviceIoControl
-        ioctl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                          ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
-        ioctl.restype = wintypes.BOOL
-        with src.open("rb") as source, dst.open("xb") as target:
-            size = os.fstat(source.fileno()).st_size
-            aligned = size//65536*65536
-            target.truncate(size)
-            offset = 0
-            while offset < aligned:
-                count = min(1024**3, aligned-offset)
-                request = Extents(handle(source), offset, offset, count)
-                done = wintypes.DWORD()
-                if not ioctl(handle(target), 0x98344, ctypes.byref(request), ctypes.sizeof(request),
-                             None, 0, ctypes.byref(done), None):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                offset += count
-            source.seek(offset)
-            target.seek(offset)
-            shutil.copyfileobj(source, target)
-    elif sys.platform.startswith("linux"):
-        clone_file(src, dst, meta=False, st=st)
-    else:
-        raise OSError("no supported copy-on-write backend")
-
-
-def clone(root, args):
-    dest = args.destination.absolute()
-    if dest.exists() or dest.is_symlink() or dest.resolve().is_relative_to(root):
-        raise ValueError("use a new checkout path outside the source")
-    if not args.apply:
-        print(f"Dry run only. Back up, restore and clone eligible files into {dest}")
-        return
-    archive = archive_tools()
-    saved = archive["portable_backup"](root)
-    print(f"Verified backup {saved}", flush=True)
-    archive["portable_restore"](saved, dest)
-    count = 0
-    for _, path, old in files(root, 65536):
-        target = dest/path.relative_to(root)
-        if (target.is_symlink() or not target.is_file() or
-                target.resolve() != target or target.stat().st_size != old.st_size):
-            continue
-        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-            temp = Path(folder)/"extent"
-            try:
-                block_clone(path, temp)
-            except OSError:
-                print(f"Storage sharing unavailable for this file. Kept independent copies. "
-                      f"{count} file(s) already cloned. Overlap checks remain available.")
-                return
-            if os.path.samefile(temp, path) or archive["digest"](temp) != archive["digest"](target):
-                raise ValueError("clone verification failed, restored file left intact")
-            shutil.copystat(target, temp)
-            os.replace(temp, target)
-            count += 1
-    print(f"Cloned and verified {count} file(s)")
-
-
-def clone_file(source, dest, meta=True, st=None):
-    # Raw descriptors: this runs once per file, tens of thousands of times for a cache.
-    src = os.open(source, os.O_RDONLY)
-    try:
-        dst = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            fcntl.ioctl(dst, 0x40049409, src)  # Linux FICLONE
-            if st is not None:
-                os.fchmod(dst, stat.S_IMODE(st.st_mode))
-                os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
-        finally:
-            os.close(dst)
-    finally:
-        os.close(src)
-    if meta:
-        shutil.copystat(source, dest)
-    return dest
-
-
-def archive_tools():
-    helper = Path(__file__).resolve().with_name("swai-archive")
-    if not helper.is_file():
-        raise ValueError("install swai-archive beside swai or install the complete wheel")
-    return runpy.run_path(str(helper))
-
-
-def backup(root, args):
-    print(archive_tools()["portable_backup"](root, getattr(args, "keep", 5),
-                                               getattr(args, "prune", False)), flush=True)
-
-
-def restore(root, args):
-    if not args.apply:
-        print(f"Dry run only. Restore {args.archive.name} into {args.destination}")
-        return
-    archive_tools()["portable_restore"](args.archive, args.destination.absolute(), args.base,
-                                        fetch_base=args.fetch_base)
-    print("Restored into a new checkout.")
-
-
-def dedupe(root, args):
-    roots = list(dict.fromkeys([root, *(p.resolve() for p in args.peers)]))
-    if len(roots) < 2:
-        raise ValueError("specify at least one other checkout")
-    if not sys.platform.startswith("linux"):
-        raise ValueError("In-place dedupe is Linux-only. Use clone for APFS or ReFS.")
-    if args.apply and (os.uname().machine != "x86_64" or
-                       any(fs(p) not in {"xfs", "btrfs"} for p in roots)):
-        raise ValueError("apply requires x86_64 and XFS or btrfs. No hardlink fallback")
-    if args.minimum < 1:
-        raise ValueError("minimum must be positive")
-    for folder in roots:
-        if value(folder, "rev-parse", "--show-toplevel") != str(folder):
-            raise ValueError("expected checkout root")
-    if args.apply:
-        for folder in roots:
-            if value(folder, "rev-parse", "--show-toplevel") != str(folder):
-                raise ValueError("expected checkout root")
-            backup(folder, args)
-    seen = {}
-    possible = processed = pairs = 0
-    for folder in roots:
-        if value(folder, "rev-parse", "--show-toplevel") != str(folder):
-            raise ValueError("expected checkout root")
-        for key, path, st in files(folder, args.minimum):
-            first, orig, parent = seen.setdefault(key, (path, st, folder))
-            if folder == parent:
-                continue
-            possible += st.st_size
-            pairs += 1
-            if args.apply:
-                src = os.open(first, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                try:
-                    dst = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
-                    try:
-                        for fd, old in ((src, orig), (dst, st)):
-                            now = os.fstat(fd)
-                            if (not os.path.samestat(now, old) or now.st_size != old.st_size
-                                    or now.st_nlink != 1):
-                                raise ValueError("file changed while scanning")
-                        already = shared_bytes(src, dst, st.st_size)
-                        if already < st.st_size:
-                            share(src, dst, st.st_size)
-                            processed += max(0, shared_bytes(src, dst, st.st_size)-already)
-                    finally:
-                        os.close(dst)
-                finally:
-                    os.close(src)
-    print(f"{pairs} candidates, {possible} bytes upper bound, {processed} kernel-matched bytes")
-    if not args.apply:
-        print("Dry run only. Existing shared extents and actual content were not checked.")
-
-
 # ---- warm engine caches: copy-on-write Library / DerivedDataCache cloning ----
 
 ENGINES = {
@@ -2363,19 +2191,6 @@ def editor_processes(project, given=None):
         if re.search(r"(?:^|[/\s])(?:Unity|UnrealEditor)\S*(?:\s|$)|-projectPath", line) and want.search(line):
             found.append(line.strip()[:160])
     return found
-
-
-def can_reflink(near_source, near_target):
-    if os.stat(near_source).st_dev != os.stat(near_target).st_dev:
-        return False
-    with tempfile.TemporaryDirectory(dir=near_target) as folder:
-        one, two = Path(folder)/"one", Path(folder)/"two"
-        one.write_bytes(os.urandom(1 << 20))
-        try:
-            block_clone(one, two)
-        except OSError:
-            return False
-        return two.read_bytes() == one.read_bytes()
 
 
 def file_map(fd, size):
@@ -2514,131 +2329,6 @@ def divergence(source, target, folders, threads=8):
                                 if p in ("Packages/manifest.json", "Packages/packages-lock.json")))
 
 
-def find_editor(version, override=None):
-    if override or os.environ.get("SWAI_UNITY"):
-        return Path(override or os.environ["SWAI_UNITY"])
-    house = Path.home()
-    for path in (Path("/opt/unity")/version/"Editor/Unity", house/"unity"/version/"Editor/Unity",
-                 Path("/Applications/Unity/Hub/Editor")/version/"Unity.app/Contents/MacOS/Unity",
-                 Path(os.environ.get("ProgramFiles", "C:/Program Files"))/"Unity/Hub/Editor"/version/"Editor/Unity.exe"):
-        if path.is_file():
-            return path
-    raise ValueError(f"no Unity {version} editor found, pass --editor")
-
-
-def parse_unity_log(text):
-    """Pull the first full refresh and its import counts out of an editor log."""
-    out = dict(refresh_seconds=None, imports=None, imports_actual=None, cache_server=None,
-               compile_ms=None, reloads=None, quit_clean="Batchmode quit successfully" in text)
-    start = re.search(r"Asset Pipeline Refresh \(id=\w+\): Total: ([\d.]+) seconds - Initiated by InitialRefreshV2", text)
-    if not start:
-        return out
-    out["refresh_seconds"] = float(start.group(1))
-    block = text[start.end():start.end()+4000]
-    found = re.search(r"Imports: total=(\d+) \(actual=(\d+), local cache=(\d+), cache server=(\d+)\)", block)
-    if found:
-        out["imports"], out["imports_actual"], _, out["cache_server"] = map(int, found.groups())
-    found = re.search(r"Scripting: domain reloads=(\d+), domain reload time=\d+ ms, compile time=(\d+) ms", block)
-    if found:
-        out["reloads"], out["compile_ms"] = map(int, found.groups())
-    return out
-
-
-def open_editor(project, args, version):
-    editor = find_editor(version, args.editor)
-    logs = Path(tempfile.mkdtemp(prefix="swai-warm-log-"))
-    log = logs/"editor.log"
-    cmd = [*shlex.split(args.runner or ""), str(editor), "-batchmode", "-nographics", "-quit",
-           "-projectPath", str(project), "-logFile", str(log)]
-    free = shutil.disk_usage(project).free
-    began = time.monotonic()
-    try:
-        code = subprocess.run(cmd, timeout=args.timeout, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-    except subprocess.TimeoutExpired:
-        code = "timeout"
-    seconds = time.monotonic()-began
-    result = parse_unity_log(log.read_text(errors="replace") if log.is_file() else "")
-    result.update(exit=code, wall_seconds=round(seconds, 1), log=str(log),
-                  disk_delta=free-shutil.disk_usage(project).free)
-    return result
-
-
-def clone_one(src, dst, st, copy_ok):
-    try:
-        block_clone(src, dst, st)
-    except OSError as err:
-        if not copy_ok:
-            raise OSError(err.errno, f"cannot share {src.name}: {err.strerror or err}") from err
-        if dst.exists():
-            dst.unlink()
-        shutil.copy2(src, dst)
-        return st.st_size, True
-    if not sys.platform.startswith("linux"):
-        os.chmod(dst, stat.S_IMODE(st.st_mode))
-        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
-    return st.st_size, False
-
-
-def clone_tree(src, dst, skip=(), copy_ok=False):
-    """Clone a cache folder file by file into a new folder. Returns counters and what was seen."""
-    stats = dict(files=0, bytes=0, copied_bytes=0, links=0, skipped=0, seen={}, regular=[])
-    seen, regular = stats["seen"], stats["regular"]
-    skip = set(skip)
-    dst.mkdir()
-    dirs, jobs, again, linked = [], [], [], {}
-    stack = [(src, dst)]
-    while stack:
-        here, there = stack.pop()
-        dirs.append((here, there))
-        with os.scandir(here) as entries:
-            for entry in entries:
-                rel = os.path.relpath(entry.path, src)
-                if rel in skip:
-                    stats["skipped"] += 1
-                    continue
-                target = there/entry.name
-                st = entry.stat(follow_symlinks=False)
-                if stat.S_ISDIR(st.st_mode):
-                    target.mkdir()
-                    stack.append((Path(entry.path), target))
-                elif stat.S_ISLNK(st.st_mode):
-                    os.symlink(os.readlink(entry.path), target)
-                    seen[rel] = (st.st_size, st.st_mtime_ns)
-                    stats["links"] += 1
-                elif stat.S_ISREG(st.st_mode):
-                    seen[rel] = (st.st_size, st.st_mtime_ns)
-                    regular.append(rel)
-                    key = (st.st_dev, st.st_ino)
-                    if st.st_nlink > 1 and key in linked:
-                        again.append((linked[key], target))
-                        continue
-                    linked[key] = target
-                    jobs.append((Path(entry.path), target, st))
-                else:
-                    stats["skipped"] += 1
-    # One thread: concurrent clones fight over the filesystem's allocation locks and run slower.
-    for job in jobs:
-        size, copied = clone_one(*job, copy_ok)
-        stats["files"] += 1
-        stats["bytes"] += size
-        stats["copied_bytes"] += size if copied else 0
-    for first, target in again:
-        os.link(first, target)
-        stats["files"] += 1
-    for here, there in reversed(dirs):
-        shutil.copystat(here, there)
-    return stats
-
-
-def clone_dir_native(src, dst):
-    """APFS clones a whole folder in one call. Raises OSError if unavailable."""
-    import ctypes
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.clonefile(os.fsencode(src), os.fsencode(dst), 0):
-        raise OSError(ctypes.get_errno(), "APFS clonefile unavailable")
-
-
 def count_tree(path, skip=()):
     files = size = 0
     for here, dirs, names in os.walk(path):
@@ -2651,31 +2341,6 @@ def count_tree(path, skip=()):
                 files += 1
                 size += st.st_size
     return files, size
-
-
-def cache_snapshot(path):
-    rows = {}
-    for here, _, names in os.walk(path):
-        for name in names:
-            full = os.path.join(here, name)
-            st = os.lstat(full)
-            rows[os.path.relpath(full, path)] = (st.st_size, st.st_mtime_ns)
-    return rows
-
-
-def sample_check(src, dst, seen, names):
-    """Check the biggest files and a random sample. Shared extents prove identical data
-    without reading it (Linux). Anything else is compared by content."""
-    import random
-    ordered = sorted(names, key=lambda n: (-seen[n][0], n))
-    picks = ordered[:5] + random.Random(0).sample(ordered[5:], min(195, max(0, len(ordered)-5)))
-    for name in picks:
-        size = seen[name][0]
-        if same_blocks(src/name, dst/name, size):
-            continue
-        if digest_file(src/name) != digest_file(dst/name):
-            raise ValueError(f"clone verification failed for {name}")
-    return len(picks)
 
 
 def warm(root, args):
@@ -2714,8 +2379,11 @@ def warm(root, args):
     if args.no_diff and args.max_changed is not None:
         raise ValueError("--max-changed needs the comparison, drop --no-diff")
     diff = None if args.no_diff else divergence(source, target, spec["inputs"], args.threads)
-    shared_ok = can_reflink(cache, target)
-    if not shared_ok and not args.allow_copy:
+    tools = store_tools()
+    shared_ok = tools["can_reflink"](cache, target) if tools else None
+    if args.apply and not tools:
+        raise missing_store("swai warm --apply")
+    if shared_ok is False and not args.allow_copy:
         raise ValueError(f"{fs(source)} to {fs(target)} cannot share storage here: the source and target "
                          "must be on one XFS, Btrfs, APFS or ReFS volume. --allow-copy makes a full copy")
     files, bytes_ = count_tree(cache, spec["skip"])
@@ -2723,7 +2391,10 @@ def warm(root, args):
                              files=files, bytes=bytes_, sharing=shared_ok, divergence=diff,
                              editor=new_version, applied=False)
     print(f"{engine}: {files} files, {bytes_/1e9:.2f} GB in {cache}")
-    print(f"storage sharing: {'yes' if shared_ok else 'no, a full copy would be made'} ({fs(target)})")
+    if shared_ok is None:
+        print("storage sharing: not checked (the swai-store add-on is not installed)")
+    else:
+        print(f"storage sharing: {'yes' if shared_ok else 'no, a full copy would be made'} ({fs(target)})")
     if diff is None:
         print("divergence: not measured (--no-diff)")
     else:
@@ -2739,81 +2410,9 @@ def warm(root, args):
     if not args.apply:
         print(f"Dry run only. Nothing was written. Add --apply to clone into {new}.")
         return
-    stage = target/f".{spec['cache']}.swai-{os.getpid()}"
-    before = shutil.disk_usage(target).free
-    began = time.monotonic()
-    marks = out["timings"] = {}
-    try:
-        stats = None
-        if sys.platform == "darwin":
-            seen = {k: v for k, v in cache_snapshot(cache).items() if k.split(os.sep)[0] not in spec["skip"]}
-            try:
-                clone_dir_native(cache, stage)
-                for name in spec["skip"]:
-                    gone = stage/name
-                    if gone.is_dir() and not gone.is_symlink():
-                        shutil.rmtree(gone)
-                    elif gone.exists() or gone.is_symlink():
-                        gone.unlink()
-                stats = dict(files=files, bytes=bytes_, copied_bytes=0, links=0, skipped=0, seen=seen,
-                             regular=[k for k in seen if (cache/k).is_file() and not (cache/k).is_symlink()])
-            except OSError:
-                pass
-        if stats is None:
-            stats = clone_tree(cache, stage, spec["skip"], args.allow_copy)
-        seconds = marks["clone"] = time.monotonic()-began
-        step = time.monotonic()
-        if count_tree(stage) != (files, bytes_):
-            raise ValueError("clone verification failed: file count or sizes differ")
-        later = {k: v for k, v in cache_snapshot(cache).items() if k.split(os.sep)[0] not in spec["skip"]}
-        if later != stats["seen"]:
-            raise ValueError(f"{spec['cache']} changed while cloning: is an editor writing to the source?")
-        checked = sample_check(cache, stage, stats["seen"], stats["regular"])
-        marks["verify"] = time.monotonic()-step
-        if existing:
-            aside = target/f"{spec['cache']}.before-swai-{time.strftime('%Y%m%d-%H%M%S')}"
-            os.rename(new, aside)
-            out["moved_aside"] = str(aside)
-        elif new.exists():
-            new.rmdir()
-        os.rename(stage, new)
-    except BaseException:
-        if stage.exists() and stage.name.startswith(f".{spec['cache']}.swai-"):
-            shutil.rmtree(stage, ignore_errors=True)
-        raise
-    out.update(applied=True, clone_seconds=round(seconds, 2), copied_bytes=stats["copied_bytes"],
-               checked_files=checked, disk_delta=before-shutil.disk_usage(target).free)
-    (new/MARKER).write_text(json.dumps(dict(
-        source=str(source), when=time.strftime("%Y-%m-%dT%H:%M:%S%z"), files=stats["files"],
-        bytes=stats["bytes"], divergence=diff, editor=new_version), indent=1))
-    print(f"cloned {stats['files']} files ({bytes_/1e9:.2f} GB) in {seconds:.1f}s (checks {marks['verify']:.1f}s), "
-          f"{stats['copied_bytes']/1e9:.2f} GB had to be copied; {checked} files verified")
-    if args.measure or args.verify:
-        step = time.monotonic()
-        share = tree_sharing(new, args.threads)
-        marks["measure"] = time.monotonic()-step
-        if share:
-            out["unique_bytes"], out["shared_bytes"] = share["unique"], share["shared"]
-            print(f"on disk: {share['unique']/1e6:.1f} MB unique, {share['shared']/1e9:.2f} GB shared with the source")
-    if args.verify:
-        result = out["verify"] = open_editor(target, args, new_version)
-        n, allowed = result["imports_actual"], diff["reimport"] if diff else None
-        if result["exit"] != 0 or result["imports"] is None:
-            verdict = "inconclusive"
-        elif allowed is None:
-            verdict = f"{n} assets reimported"
-        elif n <= allowed + 50:
-            # A fresh folder also reimports a few generated assemblies and package resources.
-            verdict = "accepted"
-        else:
-            verdict = "reimported more than the divergence explains"
-        result["verdict"] = verdict
-        print(f"editor start: {result['wall_seconds']}s, first refresh {result['refresh_seconds']}s, "
-              f"imports {result['imports']} (actual {n}, cache server {result['cache_server']}), "
-              f"compile {result['compile_ms']} ms: {verdict}")
-        print(f"editor log: {result['log']}")
-        if verdict != "accepted":
-            sys.exit(2)
+    plan = dict(source=source, target=target, spec=spec, cache=cache, new=new, existing=existing, diff=diff,
+                files=files, bytes_=bytes_, new_version=new_version, out=out)
+    tools["warm_apply"](args, plan)
 
 
 def sharing(root, args):
@@ -3199,28 +2798,13 @@ COMMANDS = {
               "Claims never touch your files."),
     "report": ("summarize recent overlap checks",
                "Summarize the local log of overlap checks and merges."),
-    "clean": ("list idle worktrees that could be removed (dry run)",
-              "List idle worktrees that are safe to remove. Dry run only: it never deletes anything."),
-    "backup": ("back up this checkout to a portable archive",
-               "Write a verified archive of this checkout and print its path. Keeps the latest five by default."),
-    "restore": ("restore an archive into a new directory",
-                "Restore a backup archive into a new checkout. Without --apply it only shows what it would do."),
-    "clone": ("copy this checkout with shared storage",
-              "Clone this checkout into a new directory using block cloning (APFS, ReFS or XFS). Without --apply it only previews."),
     "warm": ("clone a warm Unity Library or Unreal cache into a project",
              "Clone a warm Unity Library (or Unreal DerivedDataCache) from a project that has one into another checkout of the project, "
              "sharing storage with reflinks (XFS, Btrfs, APFS, ReFS). Reports how far the target differs from the source. Without --apply it only previews."),
     "sharing": ("report shared and unique disk space under folders",
                 "Report how many bytes under each folder share storage with other files and how many are unique (Linux). "
                 "Use --record to keep a history and --compare to see the change since the last record."),
-    "adopt": ("move an idle workspace onto the shared volume",
-              "Back up an idle workspace and move it onto the shared XFS volume. Without --apply it only previews."),
-    "dedupe": ("share identical file data between checkouts",
-               "Share identical file data between this checkout and the peers you name (Linux, XFS or btrfs). Without --apply it only previews."),
 }
-
-STORE_COMMANDS = ("backup", "restore", "clone", "dedupe")
-STORE_DOC = "swai-store: verified backups, restore, copy-on-write clones and dedupe. The storage add-on for swai."
 
 EPILOG = """examples:
   Print agent instructions for this repo:
@@ -3242,49 +2826,21 @@ EPILOG = """examples:
 Backups, restore, clones and dedupe live in the swai-store add-on: run 'swai-store --help' (or 'swai store --help').
 Run '%(prog)s COMMAND --help' for the options of one command."""
 
-STORE_EPILOG = """examples:
-  Back up this checkout and print the archive path:
-    %(prog)s backup
-  Preview a restore, then restore into a new directory:
-    %(prog)s restore ARCHIVE NEW_DIR
-    %(prog)s restore ARCHIVE NEW_DIR --apply
-  Clone this checkout into a new directory:
-    %(prog)s clone ../copy --apply
-  Share identical file data with another checkout (Linux, XFS or Btrfs):
-    %(prog)s dedupe ../another-checkout
-  Give a new Unity checkout a warm Library from another one:
-    %(prog)s warm ../ready ../new --apply --verify
-  Measure shared and unique disk space, and compare with last time:
-    %(prog)s sharing ../ready ../new --subdir Library --compare
-
-Backups include ignored files such as .env: keep the backup directory private.
-Run '%(prog)s COMMAND --help' for the options of one command."""
-
 APPLY = "make the change; without it, only preview"
 
 
-def build_parser(store=False):
-    """The swai parser, or with store=True the swai-store parser."""
-    parser = Parser(prog="swai-store" if store else None,
-                    description=STORE_DOC if store else __doc__,
-                    epilog=STORE_EPILOG if store else EPILOG,
+def build_parser():
+    parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai-store 0.1.13" if store else "swai 0.1.13")
+                        version="swai 0.1.14")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")
-    for func in (init, mcp, hook, status, merge_setup, overlap, before_write, worktrees, claim, report, backup, restore, warm, sharing, clone, dedupe):
+    for func in (init, mcp, hook, status, merge_setup, overlap, before_write, worktrees, claim, report, warm, sharing):
         name = func.__name__.replace("_", "-")
-        if store and name not in STORE_COMMANDS:
-            continue
         short, long = COMMANDS[name]
-        moved = name in STORE_COMMANDS and not store
-        if moved:  # still works in swai, but belongs to swai-store now
-            long = f"Deprecated here: use 'swai-store {name}'. "+long
-        # A command given no help text is left out of the command list but still runs.
-        shown = {} if moved else dict(help=short)
-        cmd = commands.add_parser(name, description=long, **shown,
+        cmd = commands.add_parser(name, description=long, help=short,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
         cmd.set_defaults(func=func)
         if func in (overlap, before_write, worktrees, report, warm, sharing):
@@ -3368,9 +2924,6 @@ def build_parser(store=False):
         elif func == report:
             cmd.add_argument("--since", default="24h", metavar="Nh",
                              help="time window in hours, such as 24h (default: 24h)")
-        elif func == clone:
-            cmd.add_argument("destination", type=Path, help="new directory for the clone")
-            cmd.add_argument("--apply", action="store_true", help=APPLY)
         elif func == warm:
             cmd.add_argument("source", type=Path, help="project folder that holds a warm Library or DerivedDataCache")
             cmd.add_argument("target", type=Path, help="checked-out project folder to give the cache to")
@@ -3404,50 +2957,36 @@ def build_parser(store=False):
                              help="append the result to this history file (default: ~/.local/share/swai/sharing.jsonl)")
             cmd.add_argument("--compare", action="store_true", help="show the change since the last recorded run")
             cmd.add_argument("--threads", type=int, default=8, help="parallel file queries (default: 8)")
-        elif func == backup:
-            cmd.add_argument("--keep", type=int, default=5, help="archives to keep per checkout (default: 5)")
-            cmd.add_argument("--prune", action="store_true",
-                             help="only trim old archives to --keep; make no backup")
-        elif func == restore:
-            source = cmd.add_mutually_exclusive_group()
-            source.add_argument("--base", type=Path, help="local clone containing the base commit")
-            source.add_argument("--fetch-base", action="store_true",
-                                help="allow fetching the missing base from the archive's Git remote")
-            cmd.add_argument("archive", type=Path, help="archive printed by backup (use a trusted one)")
-            cmd.add_argument("destination", type=Path, help="new directory to restore into")
-            cmd.add_argument("--apply", action="store_true", help=APPLY)
-        elif func == dedupe:
-            cmd.add_argument("--apply", action="store_true", help=APPLY)
-            cmd.add_argument("--minimum", type=int, default=65536,
-                             help="smallest file to share, in bytes (default: 65536)")
-            cmd.add_argument("peers", nargs="+", type=Path, help="other checkouts to share data with")
     return parser
 
 
-def main(argv=None, store=False):
+def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
-        store = store or Path(sys.argv[0]).name.startswith("swai-store")
     argv = list(argv)
-    # Single-file builds have no second command, so they accept 'swai store ...'
-    # and a copy or link named swai-store.
-    if argv[:1] == ["store"]:
-        store, argv = True, argv[1:]
-    parser = build_parser(store)
+    # 'swai store ...' and the old names of the storage commands go to swai-store.
+    at = command_index(argv)
+    word = argv[at] if at is not None else None
+    if word == "store":
+        return store_main(argv[:at]+argv[at+1:], "swai store")
+    if word in STORE_COMMANDS:
+        found = store_tools() or os.environ.get("SWAI_STORE") or shutil.which("swai-store")
+        if found and not os.environ.get("SWAI_NO_DEPRECATION_NOTE"):
+            print(f"swai: 'swai {word}' is deprecated and still works. "
+                  f"Use 'swai-store {word}' or 'swai store {word}'. "
+                  "Set SWAI_NO_DEPRECATION_NOTE=1 to silence this.",
+                  file=sys.stderr)
+        return store_main(argv, f"swai {word}")
+    if word == "warm" and "--apply" in argv and not store_tools():
+        # The writing half is in swai-store: run it as that program if there is one.
+        return store_main(["warm", *argv[at+1:]], "swai warm --apply")
+    parser = build_parser()
     if "--semantic" in argv:
         for option in ("--check", "--json"):
             index = argv.index("--semantic")
             if option in argv[index+1:]:
                 argv = argv[:index]+[option, "--semantic"]+[v for v in argv[index+1:] if v != option]
     args = parser.parse_args(argv)
-    moved = not store and args.func in (backup, restore, clone, dedupe)
-    if moved and not os.environ.get("SWAI_NO_DEPRECATION_NOTE"):
-        print(f"swai: 'swai {args.func.__name__}' is deprecated and still works. "
-              f"Use 'swai-store {args.func.__name__}' or 'swai store {args.func.__name__}'. "
-              "Set SWAI_NO_DEPRECATION_NOTE=1 to silence this.",
-              file=sys.stderr)
-    if args.func == restore:
-        return args.func(None, args)
     if args.func in (mcp, hook):
         return args.func(None, args)
     if args.func in (warm, sharing):
@@ -3493,10 +3032,10 @@ def interrupted(signum, frame):
     raise KeyboardInterrupt
 
 
-def cli(store=False):
+def cli(entry_point=None):
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        main(store=store)
+        (entry_point or main)()
         sys.stdout.flush()
     except BrokenPipeError:
         # Avoid a second flush when the interpreter shuts down.

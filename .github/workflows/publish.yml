@@ -20,21 +20,39 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install build twine
       - run: python -m build --sdist --wheel
-      - run: python -m twine check --strict dist/*
+      # The storage add-on is a second distribution built from store/.
+      - run: python -m build --sdist --wheel --outdir dist-store store
+      - run: python -m twine check --strict dist/* dist-store/*
       - name: Check the version matches the release tag
         run: |
           set -eu
           tag="${{ github.event.release.tag_name }}"
-          for file in dist/*; do
+          for file in dist/* dist-store/*; do
             case "$file" in
               *"-${tag#v}"[-.]*) ;;
               *) echo "::error::$file does not match $tag"; exit 1 ;;
             esac
           done
+          # swai-worktree carries no storage code and swai-store carries no preview code.
+          python - <<'PY'
+          import glob, tarfile, zipfile
+          core, = glob.glob("dist/swai_worktree-*.whl")
+          store, = glob.glob("dist-store/swai_store-*.whl")
+          names = lambda path: [n.rsplit("/", 1)[-1] for n in zipfile.ZipFile(path).namelist()]
+          assert "swai_store.py" not in names(core) and "swai_archive.py" not in names(core), "storage code in swai-worktree"
+          assert "swai_store.py" in names(store) and "swai_cli.py" not in names(store), "unexpected swai-store contents"
+          for sdist in glob.glob("dist/*.tar.gz"):
+              assert not [n for n in tarfile.open(sdist).getnames() if n.endswith(("-store", "-archive"))], "storage code in sdist"
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: python-dist
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist-store
+          path: dist-store/
           if-no-files-found: error
   publish:
     needs: build
@@ -46,5 +64,22 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+  publish-store:
+    # The add-on goes to PyPI as its own project, after swai-worktree (it needs the same version).
+    # It stays off until the maintainer has added the swai-store project and its trusted publisher
+    # on pypi.org (this workflow, environment pypi) and set the repository variable PUBLISH_SWAI_STORE
+    # to true. Until then the add-on ships as a release asset only.
+    needs: publish
+    if: ${{ vars.PUBLISH_SWAI_STORE == 'true' }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist-store
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1

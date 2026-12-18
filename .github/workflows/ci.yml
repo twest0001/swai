@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install PyYAML tree-sitter tree-sitter-python
+      - run: python -m pip install PyYAML tree-sitter tree-sitter-python setuptools wheel
       - name: Install Jujutsu for test_jj.py
         run: |
           url=https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz
@@ -25,7 +25,39 @@ jobs:
           mkdir "$RUNNER_TEMP/jj"
           tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/jj"
           echo "SWAI_TEST_JJ_DIR=$RUNNER_TEMP/jj" >> "$GITHUB_ENV"
-      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py
+      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py test_packages.py
+  packages:
+    # The two distributions: swai-worktree ships without the storage code, swai-store adds it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build twine
+      - run: python -m build --sdist --wheel --outdir dist .
+      - run: python -m build --sdist --wheel --outdir dist-store store
+      - run: python -m twine check --strict dist/* dist-store/*
+      - name: Install the program alone, then the add-on
+        shell: bash
+        run: |
+          set -eu
+          python -m venv "$RUNNER_TEMP/core" "$RUNNER_TEMP/both"
+          "$RUNNER_TEMP/core/bin/pip" install -q dist/*.whl
+          "$RUNNER_TEMP/both/bin/pip" install -q dist/*.whl dist-store/*.whl
+          git init -q -b main "$RUNNER_TEMP/repo"
+          cd "$RUNNER_TEMP/repo"
+          git -c user.name=ci -c user.email=ci.invalid commit -q --allow-empty -m root
+          "$RUNNER_TEMP/core/bin/swai" overlap --target main --check
+          test ! -e "$RUNNER_TEMP/core/bin/swai-store"
+          if "$RUNNER_TEMP/core/bin/swai" backup 2> "$RUNNER_TEMP/err"; then echo "backup ran without the add-on"; exit 1; fi
+          grep -F "swai-store add-on" "$RUNNER_TEMP/err"
+          "$RUNNER_TEMP/both/bin/swai-store" --version
+          "$RUNNER_TEMP/both/bin/swai" store --version
+          SWAI_BACKUP_DIR="$RUNNER_TEMP/vault" SWAI_RCLONE_REMOTE= "$RUNNER_TEMP/both/bin/swai-store" backup
   preview:
     # The conflict-preview commands on every platform we claim. Storage stays Linux-only.
     runs-on: ${{ matrix.os }}
@@ -188,7 +220,7 @@ jobs:
           set -eu
           python -m pip install "setuptools>=68" wheel
           python tools/build_release.py --pyz-only
-          (cd dist && shasum -a 256 swai.pyz > SHA256SUMS)
+          (cd dist && shasum -a 256 swai.pyz swai-store.pyz > SHA256SUMS)
           version=$(python dist/swai.pyz --version | awk '{print $2}')
           echo "TAG=v$version" >> "$GITHUB_ENV"
       - name: Create a local tap with the release URL form
@@ -214,11 +246,12 @@ jobs:
           # The release asset does not exist yet, so install the zipapp built above. Homebrew
           # reads the version from the URL, so keep the release directory name in the path.
           mkdir -p "$RUNNER_TEMP/$TAG"
-          cp dist/swai.pyz "$RUNNER_TEMP/$TAG/swai.pyz"
+          cp dist/swai.pyz dist/swai-store.pyz "$RUNNER_TEMP/$TAG/"
           python tools/update_formula.py "$TAG" dist/SHA256SUMS --url "file://$RUNNER_TEMP/$TAG/swai.pyz" \
-            --out "$tap/Formula/swai.rb"
+            --store-url "file://$RUNNER_TEMP/$TAG/swai-store.pyz" --out "$tap/Formula/swai.rb"
           brew install --build-from-source --verbose local/swai/swai
           brew test --verbose local/swai/swai
           swai --version
           swai-store --version
+          swai store --version
           brew uninstall local/swai/swai

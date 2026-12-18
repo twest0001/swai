@@ -48,7 +48,8 @@ def notes(changelog, tag, checksums):
         "- Windows: download `swai-windows-x86_64.exe`.",
         f"- Python 3.10 or newer: `python -m pip install swai-worktree=={version}` "
         f"or the attached `swai_worktree-{version}-py3-none-any.whl`, or run `python swai.pyz`. "
-        "The package also installs `swai-store`.",
+        "Backups, restore, clones and dedupe are the separate `swai-store` add-on: "
+        f"`swai-store.pyz` or `swai_store-{version}-py3-none-any.whl` (it needs `swai-worktree` of the same version).",
         "- Git must be installed. Check every download against the checksums below.",
         "", "### Checksums (SHA-256)", "", "```", checksums.strip(), "```",
         "", f"Full history: [CHANGELOG.md]({REPO}/blob/main/CHANGELOG.md)", ""]

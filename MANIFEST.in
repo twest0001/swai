@@ -1,2 +1,2 @@
 # The build step reads the command scripts and the agent guide, so the sdist must carry them.
-include swai swai-agent swai-archive swai-store AGENTS.md CHANGELOG.md LICENSE README.md
+include swai swai-agent AGENTS.md CHANGELOG.md LICENSE README.md

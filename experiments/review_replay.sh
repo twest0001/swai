@@ -113,9 +113,13 @@ PY
 "$py" tools/build_release.py
 "$py" -m pip install --no-deps --target "$scratch/installed" dist/swai_worktree-*.whl
 export PYTHONPATH="$scratch/installed"
+"$repo/dist/swai-store.pyz" --version | grep -Fx 'swai-store 0.1.14'
 for tool in "$scratch/installed/bin/swai" "$repo/dist/swai.pyz" "$repo/dist/swai-linux-x86_64"; do
-    "$tool" --version | grep -Fx 'swai 0.1.13'
-    SWAI_BIN="$tool" examples/demo/run-demo.sh | grep -Fx 'main        clean, checks passed'
+    "$tool" --version | grep -Fx 'swai 0.1.14'
+    # None of these hold the storage code: they hand it to swai-store.pyz, and without it they say so.
+    if env -u SWAI_STORE "$tool" -C "$repo" backup 2>"$scratch/err"; then echo "backup ran without swai-store"; exit 1; fi
+    grep -F 'swai-store add-on' "$scratch/err"
+    SWAI_STORE="$repo/dist/swai-store.pyz" SWAI_BIN="$tool" examples/demo/run-demo.sh | grep -Fx 'main        clean, checks passed'
     unset PYTHONPATH
     echo "PASS $(basename "$tool")"
 done

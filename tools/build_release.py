@@ -1,5 +1,6 @@
-"""Build native and zipapp artifacts from the same installed wheel."""
+"""Build the wheels, the two zipapps (swai.pyz and swai-store.pyz) and the native binary from one checkout."""
 import argparse
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -25,16 +26,38 @@ with tempfile.TemporaryDirectory() as folder:
     py = sys.executable
     subprocess.run([py, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-w", out, "."], check=True)
     wheel, = out.glob("swai_worktree-*.whl")
+    # The storage add-on is its own distribution (store/), built from the same checkout.
+    subprocess.run([py, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-w", out, "./store"], check=True)
+    store_wheel, = out.glob("swai_store-*.whl")
     subprocess.run([py, "-m", "pip", "install", "--no-deps", "--no-compile", "--target", staged, wheel], check=True)
     (staged/"__main__.py").write_text("from swai_cli import entry\nentry()\n")
     zipapp.create_archive(staged, out/"swai.pyz", interpreter="/usr/bin/env python3", compressed=True)
+    # swai-store.pyz carries the core as well, because the add-on is built on it.
+    stored = tmp/"app-store"
+    subprocess.run([py, "-m", "pip", "install", "--no-deps", "--no-compile", "--target", stored, wheel, store_wheel],
+                   check=True)
+    (stored/"__main__.py").write_text("from swai_store import entry\nentry()\n")
+    zipapp.create_archive(stored, out/"swai-store.pyz", interpreter="/usr/bin/env python3", compressed=True)
     guide = Path("AGENTS.md").read_bytes()
     (out/"AGENTS.md").write_bytes(guide)
     for artifact in (wheel,out/"swai.pyz"):
         with zipfile.ZipFile(artifact) as package:
             if package.read("swai_guide/AGENTS.md") != guide:
                 sys.exit("Mismatched agent guide")
+            # The program ships without the storage code.
+            for name in package.namelist():
+                if Path(name).name.startswith(("swai_store", "swai_archive")):
+                    sys.exit(f"{artifact.name} holds storage code: {name}")
+            if b"def dedupe(" in package.read("swai_cli.py"):
+                sys.exit(f"{artifact.name} holds storage code in swai_cli.py")
     subprocess.run([py, out/"swai.pyz", "--version"], check=True)
+    # swai-store.pyz is the add-on program, and the core finds it by SWAI_STORE or by PATH.
+    version = subprocess.check_output([py, out/"swai.pyz", "--version"], text=True).split()[-1]
+    if subprocess.check_output([py, out/"swai-store.pyz", "--version"], text=True).split() != ["swai-store", version]:
+        sys.exit("swai-store.pyz reports another version")
+    env = dict(os.environ, SWAI_STORE=str(out/"swai-store.pyz"))
+    if subprocess.check_output([py, out/"swai.pyz", "store", "--version"], text=True, env=env).split() != ["swai-store", version]:
+        sys.exit("swai.pyz does not hand 'store' to swai-store.pyz")
     if args.pyz_only:
         sys.exit(0)
     subprocess.run([py, "-m", "PyInstaller", "--onefile", "--noupx", "--name", "swai-"+expected,

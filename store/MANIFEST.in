@@ -1,0 +1,2 @@
+# setup.py copies these from the repository root, so the sdist is self-contained.
+include swai-store swai-archive LICENSE README.md
