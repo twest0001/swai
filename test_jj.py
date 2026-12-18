@@ -271,14 +271,14 @@ class NoJjNeededTests(Base):
         self.assertEqual(len(text.splitlines()), 1)
         self.assertIn("git", text)
         report = self.overlap(self.one, "--peer")
-        self.assertNotIn("vcs", report)
+        self.assertEqual(report["vcs"], "git")
 
     def test_a_colocated_shape_without_jj_lists_git_and_says_so(self):
         (self.one/".jj").mkdir()
         done = self.swai(self.one, "worktrees")
         self.assertIn("jj is not installed", done.stderr)
         self.assertEqual(len(done.stdout.splitlines()), 1)
-        self.assertNotIn("vcs", json.loads(self.swai(self.one, "overlap", "--json").stdout))
+        self.assertEqual(json.loads(self.swai(self.one, "overlap", "--json").stdout)["vcs"], "git")
 
     def test_a_jj_only_folder_needs_jj(self):
         folder = self.base/"plain"

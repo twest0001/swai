@@ -152,7 +152,7 @@ The CLI never deletes a workspace, overwrites an existing restore destination, p
 **Shipped**
 
 - Hunk-level warnings as the default, with `--by-path` and optional `--symbols`.
-- Merge preview with local edits and untracked files, `--check` exit codes and JSON output.
+- Merge preview with local edits and untracked files, `--check` exit codes and versioned JSON output (`"schema": 1`, [docs](docs/JSON.md)).
 - Hooks for Claude Code, Cursor and Codex and an MCP server ([docs](docs/AGENT-INTEGRATIONS.md)).
 - Pull request conflict matrix with a merge order, as a GitHub Action and GitLab template ([docs](docs/PR-MATRIX.md)). Use the Action from a pinned commit until its `v0` tag is published.
 - Jujutsu (`jj`) workspaces: list them with `swai worktrees` and preview overlaps between workspaces and changes ([docs](docs/JUJUTSU.md)). Git stays the default.

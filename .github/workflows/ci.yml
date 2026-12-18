@@ -25,7 +25,7 @@ jobs:
           mkdir "$RUNNER_TEMP/jj"
           tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/jj"
           echo "SWAI_TEST_JJ_DIR=$RUNNER_TEMP/jj" >> "$GITHUB_ENV"
-      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py test_packages.py
+      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py test_packages.py test_json.py
   packages:
     # The two distributions: swai-worktree ships without the storage code, swai-store adds it.
     runs-on: ubuntu-latest

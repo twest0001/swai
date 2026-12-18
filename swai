@@ -1107,8 +1107,6 @@ def overlap_output(args, matched, provisional):
                   binary=getattr(args, "binary", []), locks=getattr(args, "locks", []),
                   lfs=getattr(args, "lfs", None),
                   unity=getattr(args, "unity", None) or new_unity())
-    if getattr(args, "jj", None):
-        result["vcs"] = "jj"   # Git-only runs keep the schema they always had
     return result
 
 
@@ -2833,7 +2831,7 @@ def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai 0.1.14")
+                        version="swai 0.1.15")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")
@@ -2960,6 +2958,20 @@ def build_parser():
     return parser
 
 
+# The JSON of overlap, before-write and report carries "schema" and "vcs". The schema number goes up
+# when a field is removed, renamed or changes meaning; new fields do not change it. docs/JSON.md
+# lists every field, and test_json.py fails if one disappears without a new number.
+JSON_SCHEMA = 1
+
+
+def versioned(args, vcs):
+    """The command's JSON result with "schema" and "vcs" first, for the commands that promise them."""
+    output = args.output
+    if args.func in (overlap, before_write, report) and isinstance(output, dict):
+        return dict(schema=JSON_SCHEMA, vcs=vcs, **{k: v for k, v in output.items() if k not in ("schema", "vcs")})
+    return output
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -3002,7 +3014,7 @@ def main(argv=None):
                 args.func(root, args)
         finally:
             if hasattr(args, "output"):
-                print(json.dumps(args.output))
+                print(json.dumps(versioned(args, "jj" if getattr(args, "jj", None) else "git")))
     else:
         args.func(root, args)
 
