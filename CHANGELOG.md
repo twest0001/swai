@@ -6,6 +6,10 @@
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
 
+## 0.1.12
+
+- Homebrew test block: File.write instead of Pathname#write for the second edit of a file; the replay refuses to overwrite like Homebrew
+
 ## 0.1.11
 
 - Homebrew test block: create the repository and its first commit before swai init; replay the block in a clean directory in the unit tests

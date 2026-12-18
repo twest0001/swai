@@ -3,7 +3,7 @@
 class Swai < Formula
   desc "Git merge previews for agents working in parallel worktrees"
   homepage "https://github.com/twest0001/swai"
-  url "https://github.com/twest0001/swai/releases/download/v0.1.11/swai.pyz"
+  url "https://github.com/twest0001/swai/releases/download/v0.1.12/swai.pyz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "Apache-2.0"
 
@@ -44,13 +44,14 @@ class Swai < Formula
     system "git", "commit", "-q", "-m", "base"
     assert_match "Using swai in a Git checkout", shell_output("#{bin}/swai init")
 
+    # Pathname#write refuses to overwrite a file, so the edits below use File.write.
     # Two branches that edit the same line must be reported, with exit status 2.
     system "git", "checkout", "-q", "-b", "side"
-    (testpath/"file.txt").write "one\nside\nthree\n"
+    File.write(testpath/"file.txt", "one\nside\nthree\n")
     system "git", "commit", "-q", "-a", "-m", "side"
     system "git", "checkout", "-q", "main"
     assert_match "0 conflicting path", shell_output("#{bin}/swai overlap --target side --precise --check 2>&1")
-    (testpath/"file.txt").write "one\nmain\nthree\n"
+    File.write(testpath/"file.txt", "one\nmain\nthree\n")
     system "git", "commit", "-q", "-a", "-m", "main"
     assert_match "Conflict", shell_output("#{bin}/swai overlap --target side --precise --check 2>&1", 2)
   end

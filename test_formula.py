@@ -108,6 +108,10 @@ class FormulaTemplateTests(unittest.TestCase):
                     run = subprocess.run(args, cwd=testpath, env=env, text=True, capture_output=True)
                     self.assertEqual(run.returncode, 0, (line, run.stderr))
                 elif match := re.fullmatch(r'\(testpath/"([^"]+)"\)\.write "([^"]*)"', line):
+                    # Homebrew's Pathname#write raises "Will not overwrite" for an existing file.
+                    self.assertFalse((testpath/match[1]).exists(), "Pathname#write would not overwrite: "+line)
+                    (testpath/match[1]).write_text(match[2].replace("\\n", "\n"))
+                elif match := re.fullmatch(r'File\.write\(testpath/"([^"]+)", "([^"]*)"\)', line):
                     (testpath/match[1]).write_text(match[2].replace("\\n", "\n"))
                 else:
                     self.fail("the replay does not understand: "+line)
