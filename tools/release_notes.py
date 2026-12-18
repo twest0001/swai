@@ -46,8 +46,9 @@ def notes(changelog, tag, checksums):
         "- Linux or macOS: download the `swai-linux-*` or `swai-macos-*` file for your CPU, run "
         "`chmod +x` on it and rename it to `swai`.",
         "- Windows: download `swai-windows-x86_64.exe`.",
-        f"- Python 3.10 or newer: `python -m pip install swai_worktree-{version}-py3-none-any.whl` "
-        "or run `python swai.pyz`. The wheel also installs `swai-store`.",
+        f"- Python 3.10 or newer: `python -m pip install swai-worktree=={version}` "
+        f"or the attached `swai_worktree-{version}-py3-none-any.whl`, or run `python swai.pyz`. "
+        "The package also installs `swai-store`.",
         "- Git must be installed. Check every download against the checksums below.",
         "", "### Checksums (SHA-256)", "", "```", checksums.strip(), "```",
         "", f"Full history: [CHANGELOG.md]({REPO}/blob/main/CHANGELOG.md)", ""]

@@ -1,0 +1,50 @@
+name: Publish swai-worktree to PyPI
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  build:
+    # Release candidates are marked as prereleases and never go to PyPI.
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.release.tag_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build twine
+      - run: python -m build --sdist --wheel
+      - run: python -m twine check --strict dist/*
+      - name: Check the version matches the release tag
+        run: |
+          set -eu
+          tag="${{ github.event.release.tag_name }}"
+          for file in dist/*; do
+            case "$file" in
+              *"-${tag#v}"[-.]*) ;;
+              *) echo "::error::$file does not match $tag"; exit 1 ;;
+            esac
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

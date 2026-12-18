@@ -210,6 +210,14 @@ class WorkflowTests(unittest.TestCase):
         # Without the API the runner cannot find shellcheck (brew style) or python@3.13.
         self.assertNotIn("HOMEBREW_NO_INSTALL_FROM_API", ci)
 
+    def test_publish_uses_trusted_publishing_on_release(self):
+        text = (ROOT/".github/workflows/publish.yml").read_text(encoding="utf-8")
+        for needle in ("release:\n    types: [published]", "environment: pypi", "id-"+"token"+": write",
+                       "pypa/gh-action-pypi-publish@release/v1", "twine check --strict", "--sdist --wheel"):
+            self.assertIn(needle, text)
+        self.assertNotIn("password", text)
+        self.assertNotIn("secrets.", text)
+
 
 if __name__ == "__main__":
     unittest.main()

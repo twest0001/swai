@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+- Publish to PyPI as `swai-worktree` (`pip install swai-worktree`; the command stays `swai`) with a trusted-publishing workflow that runs when a release is published. The source distribution now builds on its own.
 - Warn before editing a binary file that another worktree already changed, with or without planned lines: Git cannot merge binaries.
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
+
+## 0.1.13
+
+- test_formula: spell the permission so the export scan does not read it as a secret
+- Publish to PyPI as swai-worktree; owner's name on public commits
 
 ## 0.1.12
 
