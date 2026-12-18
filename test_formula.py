@@ -49,6 +49,31 @@ class FormulaTemplateTests(unittest.TestCase):
         self.assertEqual(len(versions), 1, versions)
         self.assertGreaterEqual(tuple(map(int, versions.pop().split("."))), (3, 10))
 
+    def test_brew_style_rules_we_can_check_without_brew(self):
+        # Rules from rubocop-homebrew and Homebrew's .rubocop.yml, checked by hand.
+        lines = self.text.splitlines()
+        self.assertTrue(self.text.endswith("}\n") or self.text.endswith("end\n"))
+        for number, line in enumerate(lines, 1):
+            self.assertLessEqual(len(line), 118, f"line {number} is too long")
+            self.assertEqual(line, line.rstrip(), f"trailing space on line {number}")
+            self.assertNotIn("\t", line)
+        # Homebrew/FormulaPathMethods: no Formula["x"].opt_bin; use formula_opt_bin("x").
+        self.assertIsNone(re.search(r'Formula\[[^\]]*\]\s*\.\s*opt_', self.text))
+        python = re.search(r'formula_opt_bin\("python@(3\.\d+)"\)/"python(3\.\d+)"', self.text)
+        self.assertTrue(python, "expected formula_opt_bin for the python dependency")
+        self.assertEqual(python[1], python[2])
+        self.assertIn(f'depends_on "python@{python[1]}"', self.text)
+        # Homebrew/ShellCommands: arguments of system are separate strings, no splats.
+        for call in re.findall(r"^\s*system\b(.*)$", self.text, re.M):
+            self.assertNotIn("*", call)
+            self.assertRegex(call, r'^\s*"[^" ]+"(, "[^"]*")*$')
+        # Heredocs use EOS like the rest of Homebrew; stanzas in Homebrew's order.
+        self.assertEqual(set(re.findall(r"<<~(\w+)", self.text)), {"EOS"})
+        order = ["desc ", "homepage ", "url ", "sha256 ", "license ", "depends_on ", "def install",
+                 "def caveats", "test do"]
+        positions = [self.text.index("\n  "+word) for word in order]
+        self.assertEqual(positions, sorted(positions))
+
     @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
     def test_ruby_syntax(self):
         subprocess.run(["ruby", "-c", str(FORMULA)], check=True, capture_output=True)
@@ -62,6 +87,7 @@ class RenderTests(unittest.TestCase):
         text = update_formula.render(self.template, "v0.4.2", SUMS)
         self.assertIn('url "https://github.com/twest0001/swai/releases/download/v0.4.2/swai.pyz"', text)
         self.assertIn(f'sha256 "{DIGEST}"', text)
+        self.assertIn('formula_opt_bin("python@', text)
         self.assertEqual(len(text.splitlines()), len(self.template.splitlines()))
         old, new = self.template.splitlines(), text.splitlines()
         self.assertEqual(sum(a != b for a, b in zip(old, new)), 2)
@@ -136,6 +162,8 @@ class WorkflowTests(unittest.TestCase):
         for needle in ("  homebrew:\n", "runs-on: macos-latest", "brew audit --strict", "brew install --build-from-source",
                        "brew test"):
             self.assertIn(needle, ci)
+        self.assertIn("brew trust --formula local/swai/swai", ci)
+        self.assertNotIn("brew style local/swai\n", ci)
         # Without the API the runner cannot find shellcheck (brew style) or python@3.13.
         self.assertNotIn("HOMEBREW_NO_INSTALL_FROM_API", ci)
 

@@ -194,13 +194,17 @@ jobs:
       - name: Create a local tap with the release URL form
         run: |
           set -eu
-          # Keep the formula API on: brew style needs shellcheck and the install needs python@3.13,
-          # and the runner has no homebrew-core clone to find them in.
+          # Keep the formula API on: the install needs python@3.13 and the runner has no
+          # homebrew-core clone to find it in.
           export HOMEBREW_NO_AUTO_UPDATE=1
           brew tap-new --no-git local/swai
           tap=$(brew --repository local/swai)
           python tools/update_formula.py "$TAG" dist/SHA256SUMS --out "$tap/Formula/swai.rb"
-          brew style local/swai
+          # Homebrew 6 ignores formulae from taps that are not trusted. Trust only this one.
+          brew trust --formula local/swai/swai || echo "brew trust is not available in this Homebrew"
+          # Style-check the formula file itself: a whole-tap check also runs shellcheck on the
+          # workflow files that brew tap-new writes, which is not what is under test here.
+          brew style "$tap/Formula/swai.rb"
           brew audit --strict --formula local/swai/swai
       - name: Install from source and run the formula test
         run: |

@@ -3,7 +3,7 @@
 class Swai < Formula
   desc "Git merge previews for agents working in parallel worktrees"
   homepage "https://github.com/twest0001/swai"
-  url "https://github.com/twest0001/swai/releases/download/v0.1.9/swai.pyz"
+  url "https://github.com/twest0001/swai/releases/download/v0.1.10/swai.pyz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "Apache-2.0"
 
@@ -11,16 +11,16 @@ class Swai < Formula
   depends_on "python@3.13"
 
   def install
-    python = Formula["python@3.13"].opt_bin/"python3.13"
+    python = formula_opt_bin("python@3.13")/"python3.13"
     libexec.install "swai.pyz"
-    (bin/"swai").write <<~SH
+    (bin/"swai").write <<~EOS
       #!/bin/sh
       exec "#{python}" "#{libexec}/swai.pyz" "$@"
-    SH
-    (bin/"swai-store").write <<~SH
+    EOS
+    (bin/"swai-store").write <<~EOS
       #!/bin/sh
       exec "#{python}" "#{libexec}/swai.pyz" store "$@"
-    SH
+    EOS
     chmod 0755, [bin/"swai", bin/"swai-store"]
   end
 
@@ -37,18 +37,19 @@ class Swai < Formula
     assert_match "Using swai in a Git checkout", shell_output("#{bin}/swai init")
 
     # Two branches that edit the same line must be reported, with exit status 2.
-    git = ["git", "-c", "user.name=brew", "-c", "user.email=brew.invalid"]
     system "git", "init", "-q", "-b", "main"
+    system "git", "config", "user.name", "brew"
+    system "git", "config", "user.email", "brew.invalid"
     (testpath/"file.txt").write "one\ntwo\nthree\n"
-    system(*git, "add", "file.txt")
-    system(*git, "commit", "-q", "-m", "base")
+    system "git", "add", "file.txt"
+    system "git", "commit", "-q", "-m", "base"
     system "git", "checkout", "-q", "-b", "side"
     (testpath/"file.txt").write "one\nside\nthree\n"
-    system(*git, "commit", "-q", "-a", "-m", "side")
+    system "git", "commit", "-q", "-a", "-m", "side"
     system "git", "checkout", "-q", "main"
     assert_match "0 conflicting path", shell_output("#{bin}/swai overlap --target side --precise --check 2>&1")
     (testpath/"file.txt").write "one\nmain\nthree\n"
-    system(*git, "commit", "-q", "-a", "-m", "main")
+    system "git", "commit", "-q", "-a", "-m", "main"
     assert_match "Conflict", shell_output("#{bin}/swai overlap --target side --precise --check 2>&1", 2)
   end
 end

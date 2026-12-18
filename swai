@@ -3270,7 +3270,7 @@ def build_parser(store=False):
                     epilog=STORE_EPILOG if store else EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai-store 0.1.9" if store else "swai 0.1.9")
+                        version="swai-store 0.1.10" if store else "swai 0.1.10")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")

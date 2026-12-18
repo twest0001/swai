@@ -3,10 +3,11 @@
 `brew install twest0001/swai/swai` installs the released `swai.pyz` with Homebrew's Python and Git, and puts `swai` and `swai-store` on your `PATH`. It works on macOS and Linux.
 
 ```bash
-brew tap twest0001/swai          # clones https://github.com/twest0001/homebrew-swai
-brew install swai
+brew install twest0001/swai/swai    # taps https://github.com/twest0001/homebrew-swai and trusts this formula
 swai --version
 ```
+
+Homebrew 6 ignores formulae from taps you have not trusted. Installing by the full name `twest0001/swai/swai` trusts that one formula. If you tap first and install by the short name `swai`, run `brew trust --formula twest0001/swai/swai` before `brew install swai`.
 
 `swai store ...` and `swai-store ...` are the same command. Symbol-level warnings (`--symbols`) need `tree-sitter`, which the formula does not install. Use `python -m pip install 'swai-worktree[symbols]'` in a virtual environment if you want them.
 
@@ -23,6 +24,8 @@ The formula in this folder is a template with a placeholder checksum. Each relea
 3. Commit it to the tap as `Formula/swai.rb`, then check it on a Mac:
 
    ```bash
+   brew tap twest0001/swai
+   brew trust --formula twest0001/swai/swai
    brew audit --strict --online twest0001/swai/swai
    brew install --build-from-source twest0001/swai/swai
    brew test twest0001/swai/swai
