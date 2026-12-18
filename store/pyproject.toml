@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swai-store"
-version = "0.1.15"
+version = "0.1.16"
 description = "Verified backups, restore, copy-on-write clones and dedupe for Git checkouts. The storage add-on for swai."
 requires-python = ">=3.10"
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [{name = "Tanner West"}]
-dependencies = ["swai-worktree==0.1.15"]
+dependencies = ["swai-worktree==0.1.16"]
 
 [project.urls]
 Homepage = "https://github.com/twest0001/swai"

@@ -20,7 +20,7 @@
 
 It helps most today when **many agents work in one large Git repository**, especially game projects with big assets, and when you run on **Linux**. Competing edits are common there, and a conflict found at merge time costs a rebase, a re-run of the tests and a lot of tokens.
 
-It helps less with one to three agents on a small repository, where overlap is rare. Agents in fully separate clones cannot see each other's uncommitted edits, so they only get the pushed-branch checks (the Action covers those). Perforce is not supported.
+It helps less with one to three agents on a small repository, where overlap is rare. Agents in fully separate clones cannot see each other's uncommitted edits, so they only get the pushed-branch checks (the Action covers those). Perforce is supported only for the read-only opened-by-others warning ([docs](docs/PERFORCE.md)); swai does not preview merges there.
 
 ## Results
 
@@ -161,10 +161,11 @@ The CLI never deletes a workspace, overwrites an existing restore destination, p
 - Verified backups, restore, clone and dedupe in the `swai-store` add-on, which is its own package and release file. The `swai` program, wheel and zipapp ship without the storage code ([docs](docs/STORAGE.md)).
 - Declared intent: `swai claim` announces the files, lines or symbols you are about to edit, and `before-write`, the hooks and the MCP server warn when another worktree has claimed them ([docs](docs/CLAIMS.md)).
 - Git LFS lock awareness: `before-write` and `overlap` warn on binaries that a peer changed and on files locked in Git LFS by someone else ([how the warnings work](#how-the-warnings-work)).
+- Perforce awareness, read-only: the same commands warn when someone else has a file opened or locked in Perforce. swai never changes anything in Perforce ([docs](docs/PERFORCE.md)). Tested against a fake `p4` so far.
 
 **Planned, in no fixed order and with no dates**
 
-- Plastic SCM and Perforce only if users who run them ask.
+- Plastic SCM and Lore awareness only if users who run them ask.
 
 Ideas and votes are welcome in [Discussions](https://github.com/twest0001/swai/discussions).
 

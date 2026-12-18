@@ -382,14 +382,130 @@ def lfs_locks(root, paths, only=None):
     for row in others:
         if isinstance(row, dict) and row.get("path") in wanted:
             owner = row.get("owner") or {}
-            held.append(dict(path=row["path"], owner=str(owner.get("name", "someone")),
+            held.append(dict(kind="lfs", path=row["path"], owner=str(owner.get("name", "someone")),
                              id=str(row.get("id", "")), locked_at=str(row.get("locked_at", ""))))
     return "ok", sorted(held, key=lambda r: r["path"])
 
 
 def lock_text(lock):
+    if lock.get("kind") == "perforce":
+        how = "locked" if lock.get("locked") else "opened"
+        where = f" on client {lock['client']!r}" if lock.get("client") else ""
+        change = f", change {lock['change']}" if lock.get("change") else ""
+        action = f" for {lock['action']}" if lock.get("action") else ""
+        exclusive = " (exclusive checkout)" if lock.get("exclusive") else ""
+        return f"Perforce file {how}{action} by {lock['owner']!r}{where}{change}{exclusive}"
     since = f" since {lock['locked_at']}" if lock.get("locked_at") else ""
     return f"LFS lock held by {lock['owner']!r}{since}"
+
+
+def lock_ask(lock):
+    if lock.get("kind") == "perforce":
+        return "ask them to submit or revert it before you edit"
+    return "ask them to unlock it before you edit"
+
+
+def lock_counts(locks):
+    """One line per kind of lock, as printed after the files."""
+    lfs = [k for k in locks if k.get("kind", "lfs") == "lfs"]
+    perforce = [k for k in locks if k.get("kind") == "perforce"]
+    return ([f"{len(lfs)} LFS lock(s) held by others"] if lfs else []) + \
+           ([f"{len(perforce)} Perforce file(s) opened by others"] if perforce else [])
+
+
+# Perforce awareness is read-only. When a checkout uses Perforce (p4 settings in the environment, a
+# P4CONFIG file above it, or "perforce": true in site.json), a file that someone else has opened is
+# reported like an LFS lock. swai only runs p4 fstat: it never opens, locks, submits or reverts.
+P4_SECONDS = 10
+P4_READ_ONLY = frozenset({"fstat"})
+
+
+def perforce_in_use(root):
+    if os.environ.get("SWAI_PERFORCE", "").lower() in {"off", "0", "no", "false"}:
+        return False
+    try:
+        setting = site().get("perforce")
+    except (OSError, ValueError):
+        setting = None
+    if setting is False:
+        return False
+    if setting is True or os.environ.get("P4CLIENT") or os.environ.get("P4PORT"):
+        return True
+    config = os.environ.get("P4CONFIG")
+    if config and not os.path.isabs(config) and "/" not in config:
+        return any((folder/config).is_file() for folder in (Path(root).resolve(), *Path(root).resolve().parents))
+    return bool(config and os.path.isfile(config))
+
+
+def p4_records(text):
+    """Records of `p4 -ztag` output: one dict per file, in order."""
+    records, row = [], {}
+    for line in text.splitlines():
+        if line.startswith("... "):
+            key, _, val = line[4:].partition(" ")
+            if key == "depotFile" and row:
+                records.append(row)
+                row = {}
+            row[key] = val
+    if row:
+        records.append(row)
+    return records
+
+
+def perforce_locks(root, paths):
+    """(state, rows) for files someone else has opened in Perforce.
+
+    state is None when the checkout does not use Perforce or the check is off (SWAI_PERFORCE=off),
+    "ok" when the server answered, "unavailable" when p4, the server or a login is missing. Never
+    raises and never changes anything in Perforce: the only p4 command is fstat.
+    """
+    root = Path(root).resolve()
+    try:
+        if not perforce_in_use(root):
+            return None, []
+    except OSError:
+        return None, []
+    program = shutil.which("p4")
+    paths = sorted({os.fsdecode(p) for p in paths})
+    if not program or not paths:
+        return ("unavailable" if not program else "ok"), []
+    records, outage = [], False
+    for start in range(0, len(paths), 200):   # long argument lists are cut up, each call has its own timeout
+        argv = [program, "-ztag", "fstat", "-Ro", *[str(root/p) for p in paths[start:start+200]]]
+        if argv[2] not in P4_READ_ONLY:
+            raise ValueError("swai only reads from Perforce")
+        try:
+            done = subprocess.run(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  timeout=P4_SECONDS, env=clean_env(), stdin=subprocess.DEVNULL)
+            found = p4_records(done.stdout.decode(errors="replace"))
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return "unavailable", []
+        records += found
+        if done.returncode and not found:
+            text = done.stderr.decode(errors="replace")
+            # Files outside the client view or not in the depot are nobody's: not an outage.
+            if not text or not all(("not in client view" in line or "no such file" in line
+                                    or "not under client" in line) for line in text.splitlines() if line.strip()):
+                return "unavailable", []
+    wanted = {str((root/p).resolve()): p for p in paths}
+    held = []
+    for record in records:
+        local = record.get("clientFile", "")
+        path = wanted.get(str(Path(local).resolve())) if local else None
+        if path is None:
+            path = wanted.get(next(iter(wanted))) if len(wanted) == 1 and len(records) == 1 else None
+        if path is None:
+            continue
+        exclusive = "l" in record.get("headType", "").partition("+")[2]
+        count = int(record["otherOpen"]) if record.get("otherOpen", "").isdigit() else 0
+        for i in range(count):
+            who = record.get(f"otherOpen{i}", "someone@unknown")
+            user, _, client = who.partition("@")
+            held.append(dict(kind="perforce", path=path, owner=user or "someone", client=client,
+                             change=record.get(f"otherChange{i}", ""), action=record.get(f"otherAction{i}", ""),
+                             locked=f"otherLock{i}" in record or ("otherLock" in record and i == 0),
+                             exclusive=exclusive))
+    return "ok", sorted(held, key=lambda r: (r["path"], r["owner"], r["client"]))
 
 
 def peers(root, requested):
@@ -622,7 +738,7 @@ def parse_planned(entries):
 
 
 def before_write(root, args):
-    args.output = {"peers": [], "locks": [], "binary": False, "lfs": None}
+    args.output = {"peers": [], "locks": [], "binary": False, "lfs": None, "perforce": None}
     jj = getattr(args, "jj", None)
     if jj:
         args.output["vcs"] = "jj"
@@ -687,17 +803,19 @@ def before_write(root, args):
         args.output["peers"].append(dict(peer=name, path=path, intersections=score,
                                          theirs="whole file" if binary else span_text(theirs), binary=binary))
     state, locks = (None, []) if jj else lfs_locks(root, [mine], only=path)   # LFS locks are a Git check
-    args.output.update(lfs=state, locks=locks)
+    held, opened = (None, []) if jj else perforce_locks(root, [mine])
+    locks = locks + opened
+    args.output.update(lfs=state, locks=locks, perforce=held)
     for lock in locks:
-        print(f"{path!r}  {lock_text(lock)}; ask them to unlock it before you edit")
+        print(f"{path!r}  {lock_text(lock)}; {lock_ask(lock)}")
     print(f"{count} peer path match(es)")
     claimed = claims_on(root, path, planned, wanted, by_path)
     args.output["claims"] = claimed
     for row in claimed:
         print(f"claim {row['id']}  {row['peer']!r}  {path!r}  {row['severity']}: "
               f"{claim_places(row['entries'])}{claim_who(row)}")
-    if locks:
-        print(f"{len(locks)} LFS lock(s) held by others")
+    for line in lock_counts(locks):
+        print(line)
     if args.check and ((count if by_path else hits) or locks
                        or any(c["severity"] == "overlap" for c in claimed)):
         raise SystemExit(2)
@@ -1105,7 +1223,7 @@ def overlap_output(args, matched, provisional):
                   semantic=getattr(args, "semantic_result", None), onto=getattr(args, "onto", None),
                   blocked_first=getattr(args, "blocked_first", None), advisory=advisory,
                   binary=getattr(args, "binary", []), locks=getattr(args, "locks", []),
-                  lfs=getattr(args, "lfs", None),
+                  lfs=getattr(args, "lfs", None), perforce=getattr(args, "perforce", None),
                   unity=getattr(args, "unity", None) or new_unity())
     return result
 
@@ -1667,7 +1785,7 @@ def scan_overlap(root, args, matched):
     args.dirty = bool(mine)
     planned = parse_planned(args.paths)
     mine.update(planned)
-    args.binary, args.locks, args.lfs = [], [], None
+    args.binary, args.locks, args.lfs, args.perforce = [], [], None, None
     if not mine:
         print("No changes to check.")
         return
@@ -1680,11 +1798,13 @@ def scan_overlap(root, args, matched):
         scan_hunks(root, args, matched, mine, planned)
     if not args.head:   # locks belong to the working files, not to a committed preview
         args.lfs, args.locks = lfs_locks(root, sorted(mine))
+        args.perforce, opened = perforce_locks(root, sorted(mine))
+        args.locks = args.locks + opened
         for lock in args.locks:
             matched.add(os.fsencode(lock["path"]))
-            print(f"{lock['path']!r}  {lock_text(lock)}; ask them to unlock it before you edit")
-        if args.locks:
-            print(f"{len(args.locks)} LFS lock(s) held by others")
+            print(f"{lock['path']!r}  {lock_text(lock)}; {lock_ask(lock)}")
+        for line in lock_counts(args.locks):
+            print(line)
 
 
 def scan_hunks(root, args, matched, mine, planned):
@@ -2831,7 +2951,7 @@ def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai 0.1.15")
+                        version="swai 0.1.16")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")

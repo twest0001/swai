@@ -139,8 +139,8 @@ class Binary(test_agent.Base):
         self.hold(lock("big.dat", "ann"))
         report = self.before("big.dat", code=2)
         self.assertEqual(report["lfs"], "ok")
-        self.assertEqual(report["locks"], [dict(path="big.dat", owner="ann", id="7",
-                                                locked_at="2026-12-18T01:02:03Z")])
+        self.assertEqual(report["locks"], [dict(kind="lfs", path="big.dat", owner="ann", id="7",
+                                                      locked_at="2026-12-18T01:02:03Z")])
         out = command(CLI, "-C", self.one, "before-write", "big.dat")
         self.assertIn("LFS lock held by 'ann'", out)
         self.assertIn("1 LFS lock(s) held by others", out)

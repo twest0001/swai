@@ -39,8 +39,9 @@ JSON mode never changes the exit status. The JSON is printed even when the comma
 | `blocked_first` | boolean or null | In a review-train preview: an earlier change in the train already blocks this one. `null` in manual runs |
 | `advisory` | array of strings | Paths reported only as advisory (provisional previews) |
 | `binary` | array of strings | Paths of `paths` that Git cannot merge line by line (binaries, LFS files) |
-| `locks` | array of objects | Git LFS locks held by someone else on those paths: `path`, `owner`, `id`, `locked_at` |
+| `locks` | array of objects | Files locked or opened by someone else on those paths. Every row has `kind` (`lfs` or `perforce`), `path` and `owner`. An `lfs` row also has `id` and `locked_at`. A `perforce` row also has `client`, `change`, `action`, `locked` (boolean) and `exclusive` (boolean) |
 | `lfs` | string or null | `null` (no LFS paths, or `SWAI_LFS_LOCKS=off`), `ok` (the server answered), `unavailable` (no git-lfs or server) |
+| `perforce` | string or null | `null` (the checkout does not use Perforce, or `SWAI_PERFORCE=off`), `ok` (the server answered), `unavailable` (no `p4`, no server or no login). See [PERFORCE.md](PERFORCE.md) |
 | `unity` | object | The Unity checks (see below). All lists are empty outside Unity projects. |
 
 `unity` has five members, each a list: `pairs` (`source`, `path`, `companion`: an asset and its `.meta` changed in different places), `guid_clashes` (`guid`, `paths`, `where`, `advisory`), `orphans` (`path`, `kind`), `meta_conflicts` (`path`, `reason`) and `yaml` (`path`, `verdict` of `auto`, `manual` or `unknown`, `reason`). See [UNITY.md](UNITY.md).
@@ -52,9 +53,10 @@ JSON mode never changes the exit status. The JSON is printed even when the comma
 | `schema` | integer | 1 |
 | `vcs` | string | `git` or `jj` |
 | `peers` | array of objects | One row per other worktree that changed the file (see below) |
-| `locks` | array of objects | Git LFS locks held by someone else on the file: `path`, `owner`, `id`, `locked_at` |
+| `locks` | array of objects | Locks and Perforce checkouts by someone else on the file, with the same fields as in `overlap` |
 | `binary` | boolean | The file is binary or under LFS: Git cannot merge it, so lines do not matter |
 | `lfs` | string or null | As in `overlap` |
+| `perforce` | string or null | As in `overlap` |
 | `claims` | array of objects | Active claims by other worktrees on the file (see below) |
 
 Each `peers` row has `peer` (worktree name), `path`, `intersections` (integer: how many of your planned hunks intersect theirs; for a binary file 1 when both sides changed it differently), `theirs` (string: `lines A-B` of the file they changed, or `whole file`) and `binary` (boolean). A Unity companion row (the `.meta` or asset of the file) has `intersections` 0, `theirs` `whole file` and `unity` `true` instead of `binary`.

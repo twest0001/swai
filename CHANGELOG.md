@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Warn about files that someone else has opened for edit in Perforce, read-only: `before-write`, `overlap`, the agent hooks and the MCP tools ask `p4 fstat -Ro` and report each other user and client with the change number, plus locks and exclusive (`+l`) checkouts, as `locks` rows with `"kind": "perforce"` and a new `perforce` field (`ok`, `unavailable` or `null`; schema stays 1). It runs only when the checkout has Perforce settings (`P4CLIENT`, `P4PORT`, a `P4CONFIG` file, or `"perforce": true` in `site.json`) and `SWAI_PERFORCE=off` skips it. swai never runs `p4 edit`, `lock`, `submit` or anything else that changes Perforce, and a missing `p4` or server means `unavailable`, not an error. See [docs/PERFORCE.md](docs/PERFORCE.md). Tested with a fake `p4`; not yet against a real server.
+- Lock rows now carry `kind` (`lfs` for Git LFS locks).
 - JSON output is versioned: `overlap --json`, `before-write --json` and `report --json` now start with `"schema": 1` and `"vcs"` (`git` or `jj`, always present). [docs/JSON.md](docs/JSON.md) lists every field, its type and the exit codes, and `test_json.py` fails if a field is removed, renamed or retyped without a new schema number. Existing fields are unchanged.
 - The storage code now lives only in `swai-store`. The `swai` program, the `swai-worktree` wheel and sdist and `swai.pyz` ship without it (backups, restore, clone, dedupe, the writing half of `swai warm`), and run the preview, claims, hooks, MCP server and read-only checks on their own. `swai-store` is its own package (`store/`, wheel `swai_store-VERSION`, needs `swai-worktree` of the same version) and release file (`swai-store.pyz`). Commands and JSON are unchanged: `swai backup`, `restore`, `clone`, `dedupe`, `store ...` and `warm --apply` run swai-store when it is installed (beside the script, as a module, on `PATH` or named by `SWAI_STORE`) and otherwise say to install it and exit 1.
 - The Homebrew formula installs both zipapps. The release carries 10 files instead of 8, and the release and publish workflows check that the program has no storage code. The workflow can publish the add-on to PyPI when the maintainer turns it on.
@@ -10,6 +12,10 @@
 - Warn before editing a binary file that another worktree already changed, with or without planned lines: Git cannot merge binaries.
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
+
+## 0.1.16
+
+- Read-only Perforce awareness: warn when someone else has a file opened or locked
 
 ## 0.1.15
 

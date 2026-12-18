@@ -169,12 +169,20 @@ def claim_overlap(found):
 
 def describe(findings):
     """Plain-text report for the agent. findings maps path to check_file results."""
-    rows, hard, fixed = [], False, False
+    rows, hard, fixed, opened = [], False, False, False
     for path, found in sorted(findings.items()):
         where = f" (lines {found['lines']})" if found["lines"] and not found["binary"] else ""
         peers = found["peers"][:5]
         details = []
         for lock in found["locks"][:3]:
+            if lock.get("kind") == "perforce":
+                opened = True
+                client = f" on client {clean_label(lock.get('client'), 60)!r}" if lock.get("client") else ""
+                change = f", change {clean_label(lock.get('change'), 20)}" if lock.get("change") else ""
+                details.append(f"{'locked' if lock.get('locked') else 'opened'} in Perforce by "
+                               f"{clean_label(lock.get('owner'))!r}{client}{change}; ask them to submit or "
+                               "revert it, or tell the human. swai never changes Perforce")
+                continue
             fixed = True
             since = f" since {clean_label(lock.get('locked_at'), 40)}" if lock.get("locked_at") else ""
             details.append(f"locked in Git LFS by {clean_label(lock.get('owner'))!r}{since}; "
@@ -201,6 +209,9 @@ def describe(findings):
     if fixed:
         head = ("swai: a binary file you are about to edit is locked in Git LFS or already changed in "
                 "another worktree. Binaries cannot be merged, so only one person can change it.")
+    elif opened:
+        head = ("swai: a file you are about to edit is opened or locked by someone else in Perforce. "
+                "Do not edit it until they submit or revert it, or tell the human.")
     elif hard:
         head = "swai: another worktree of this repository changed lines you are about to edit."
     elif not claimed:
@@ -407,7 +418,7 @@ TARGET = {"type": "string", "description": "Integration branch to compare with, 
 ENTRIES = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 100,
            "description": "What you are about to edit, repository-relative: PATH, PATH:START-END or PATH::SYMBOL."}
 INSTRUCTIONS = ("swai warns when another worktree or branch already changed or claimed the files you are about to edit, "
-                "or when someone holds a Git LFS lock on one. A binary file cannot be merged: if it is locked or "
+                "or when someone holds a Git LFS lock on one or has opened it in Perforce. A binary file cannot be merged: if it is locked or "
                 "already changed elsewhere, do not edit it, and tell the human. "
                 "Call swai_before_write before editing a file. Call swai_claim to announce what you are about to edit, "
                 "and swai_release when you are done. Call swai_precise before reporting work ready. "
@@ -417,7 +428,7 @@ INSTRUCTIONS = ("swai warns when another worktree or branch already changed or c
 SCHEMAS = [
     dict(name="swai_overlap",
          description="List files you plan to edit (or have edited) that sibling worktrees or the target branch also changed. "
-                     "Binary files changed on both sides, and files locked in Git LFS by someone else (when a server is configured), are listed too.",
+                     "Binary files changed on both sides, and files locked in Git LFS or opened in Perforce by someone else (when a server is configured), are listed too.",
          inputSchema={"type": "object", "properties": {
              "repo": REPO, "paths": PATHS, "target": TARGET,
              "peers": {"type": "boolean", "default": True, "description": "Scan every sibling worktree."},
