@@ -136,6 +136,8 @@ class WorkflowTests(unittest.TestCase):
         for needle in ("  homebrew:\n", "runs-on: macos-latest", "brew audit --strict", "brew install --build-from-source",
                        "brew test"):
             self.assertIn(needle, ci)
+        # Without the API the runner cannot find shellcheck (brew style) or python@3.13.
+        self.assertNotIn("HOMEBREW_NO_INSTALL_FROM_API", ci)
 
 
 if __name__ == "__main__":

@@ -194,7 +194,9 @@ jobs:
       - name: Create a local tap with the release URL form
         run: |
           set -eu
-          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1
+          # Keep the formula API on: brew style needs shellcheck and the install needs python@3.13,
+          # and the runner has no homebrew-core clone to find them in.
+          export HOMEBREW_NO_AUTO_UPDATE=1
           brew tap-new --no-git local/swai
           tap=$(brew --repository local/swai)
           python tools/update_formula.py "$TAG" dist/SHA256SUMS --out "$tap/Formula/swai.rb"
@@ -203,7 +205,7 @@ jobs:
       - name: Install from source and run the formula test
         run: |
           set -eu
-          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1
+          export HOMEBREW_NO_AUTO_UPDATE=1
           tap=$(brew --repository local/swai)
           # The release asset does not exist yet, so install the zipapp built above. Homebrew
           # reads the version from the URL, so keep the release directory name in the path.

@@ -6,6 +6,10 @@
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
 
+## 0.1.9
+
+- ci: keep the Homebrew formula API on so brew style finds shellcheck
+
 ## 0.1.8
 
 - test_lfs: neutralise the LFS filter so a system-wide git-lfs setting cannot change the fixture
