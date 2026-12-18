@@ -58,7 +58,7 @@ How to read it: "caught" is the share of merges that finally conflicted and were
 
 ¹ 83% is the conservative figure. Counting workspace files alone (31.0 GB, 250 MB each) it is up to 88%.
 - **Speed.** Overlap scans across 130 checkouts took 0.7 to 1.4 seconds.
-- **Tokens.** Agents given a conflict warning used 18.7% to 35.1% fewer tokens in small controlled tests (12 paired trials, Codex at low effort).
+- **Tokens.** Only a small pilot so far (12 paired trials, synthetic tasks). It is not a claim; the numbers and limits are in [REPORT.md](REPORT.md).
 - **Demos you can rerun.** The offline demo adds three checkouts of 50 one-MiB assets: all 157,286,400 bytes (150 MiB) were matched for sharing, and free space rose by 150 MiB with all backups counted. `overlap --precise --check` prints 109 bytes and `before-write` prints 67 bytes.
 
 ## Quick start
@@ -161,6 +161,7 @@ The CLI never deletes a workspace, overwrites an existing restore destination, p
 - Verified backups, restore, clone and dedupe in the `swai-store` add-on, which is its own package and release file. The `swai` program, wheel and zipapp ship without the storage code ([docs](docs/STORAGE.md)).
 - Declared intent: `swai claim` announces the files, lines or symbols you are about to edit, and `before-write`, the hooks and the MCP server warn when another worktree has claimed them ([docs](docs/CLAIMS.md)).
 - Git LFS lock awareness: `before-write` and `overlap` warn on binaries that a peer changed and on files locked in Git LFS by someone else ([how the warnings work](#how-the-warnings-work)).
+- Embedding guide for orchestrators that start and supervise agents ([docs](docs/EMBEDDING.md)).
 - Perforce awareness, read-only: the same commands warn when someone else has a file opened or locked in Perforce. swai never changes anything in Perforce ([docs](docs/PERFORCE.md)). Tested against a fake `p4` so far.
 
 **Planned, in no fixed order and with no dates**

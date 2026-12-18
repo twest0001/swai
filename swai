@@ -1733,6 +1733,38 @@ def report(root, args):
         print("Shared storage | no measured savings")
 
 
+def resolve_since(args):
+    """Settle --since / --hours / site.json "since" into args.hours and args.fork.
+
+    "24h" (any whole number of hours) looks back that far. "fork" has no time limit: every commit
+    outside HEAD that is on the other branches, back to where they left this one.
+    """
+    since = getattr(args, "since", None)
+    hours = getattr(args, "hours", None)
+    if since is not None and hours is not None:
+        raise ValueError("use --since or --hours, not both")
+    if since is None and hours is None:
+        since = site().get("since")
+    if hours is not None:
+        if hours < 1:
+            raise ValueError("use a positive whole number of hours")
+        since = f"{hours}h"
+    since = str(since or "24h").strip().lower()
+    args.fork = since == "fork"
+    if not args.fork:
+        if not re.fullmatch(r"[1-9][0-9]*h", since):
+            raise ValueError("use --since with a number of hours such as 24h, or fork")
+        args.hours = int(since[:-1])
+    else:
+        args.hours = None
+    args.since = since
+
+
+def since_args(args):
+    """The git log options that limit commits to the look-back window (none for fork)."""
+    return [] if getattr(args, "fork", False) else [f"--since={args.hours} hours ago"]
+
+
 def recent_refs(root, args):
     """Map each branch tip with recent commits outside HEAD to the name it is known by."""
     if args.target:
@@ -1740,7 +1772,7 @@ def recent_refs(root, args):
         return {oid: args.target}
     # Equal tips (a branch and its remote) are scanned once.
     rows = value(root, "log", "--branches", "--remotes", "--not", "HEAD",
-                 f"--since={args.hours} hours ago", "--no-merges", "--source",
+                 *since_args(args), "--no-merges", "--source",
                  "--pretty=format:%S").splitlines()
     tips = {}
     for ref in dict.fromkeys(rows):
@@ -1749,7 +1781,7 @@ def recent_refs(root, args):
 
 
 def recent_paths(root, args, tip):
-    return names(root, "log", tip, "--not", "HEAD", f"--since={args.hours} hours ago",
+    return names(root, "log", tip, "--not", "HEAD", *since_args(args),
                  "--no-merges", "--name-only", "--no-renames", "-z", "--pretty=format:")
 
 
@@ -1789,8 +1821,7 @@ def scan_overlap(root, args, matched):
     if not mine:
         print("No changes to check.")
         return
-    if args.hours < 1:
-        raise ValueError("use a positive whole number of hours")
+    resolve_since(args)
     args.notes = []
     if getattr(args, "by_path", False):
         scan_paths(root, args, matched, mine)
@@ -1875,7 +1906,7 @@ def scan_paths(root, args, matched, mine):
     if args.target:
         refs = [value(root, "rev-parse", "--verify", "--end-of-options", args.target+"^{commit}")]
     recent = names(root, "log", *refs, "--not", "HEAD",
-                   f"--since={args.hours} hours ago", "--no-merges", "--name-only",
+                   *since_args(args), "--no-merges", "--name-only",
                    "--no-renames", "-z", "--pretty=format:")
     sources = [("recent commits outside HEAD", recent)]
     siblings = peers(root, args.peer)
@@ -2762,9 +2793,9 @@ def jj_sources(jj, args):
     if args.target:
         sources.append((f"recent commits on {args.target}", jj_commit(jj.root, args.target)))
     else:
+        window = "" if getattr(args, "fork", False) else f' & committer_date(after:"{args.hours} hours ago")'
         recent = jj_text(jj.root, "log", "--no-graph", "-T", f'commit_id ++ {FIELD} ++ change_id.short(12) ++ "\\n"',
-                         f"--revisions=heads(mutable() & committer_date(after:\"{args.hours} hours ago\")"
-                         " ~ ::@ ~ working_copies() ~ empty())", snapshot=False)
+                         f"--revisions=heads(mutable(){window} ~ ::@ ~ working_copies() ~ empty())", snapshot=False)
         for line in recent.splitlines():
             commit, change = line.split("\x1f")
             sources.append((f"recent change {change}", commit))
@@ -2775,8 +2806,7 @@ def jj_sources(jj, args):
 def jj_scan(root, args, matched):
     """The path and hunk scan of scan_overlap, between this workspace's change and the others."""
     jj = args.jj
-    if args.hours < 1:
-        raise ValueError("use a positive whole number of hours")
+    resolve_since(args)
     planned = parse_planned(args.paths)
     args.notes, args.dirty = [], None
     args.binary, args.locks, args.lfs = [], [], None
@@ -2951,7 +2981,7 @@ def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai 0.1.16")
+                        version="swai 0.1.17")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")
@@ -3006,7 +3036,10 @@ def build_parser():
         elif func == hook:
             cmd.add_argument("tool", choices=["claude", "cursor", "codex"], help="agent that sends the event")
         elif func == overlap:
-            cmd.add_argument("--hours", type=int, default=24, help="look back this many hours (default: 24)")
+            cmd.add_argument("--since", metavar="24h|fork",
+                             help="how far back to look: a number of hours such as 24h (default), or fork for "
+                                  "everything on the other branches since they left this one")
+            cmd.add_argument("--hours", type=int, help="look back this many hours (same as --since Nh; default: 24)")
             cmd.add_argument("--target", help="limit recent commits to this branch or revision")
             cmd.add_argument("--peer", type=Path, nargs="?", action="append", default=[],
                              help="scan all sibling worktrees or specify one PATH")

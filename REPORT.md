@@ -62,9 +62,24 @@ Revisions: git/git `2b8f67cf0262`, python/cpython `2682b9f7545a`, emacs-mirror/e
 - **The path scan is the noisy one.** Across the three repositories it caught 217 of 258 conflicts (84%) and flagged 339 of 642 clean merges (53%), between 29% and 71% in each repository. That matches the 52% false-alarm rate of the private project.
 - **Line ranges keep most of the detection and drop most of the false alarms.** They caught 181 of 258 conflicts (70%) and flagged 68 of 642 clean merges (11%). At the final parents the same check catches 256 of 258 conflicts, so nearly all of the early loss comes from edits that had not been made yet when the warning was due.
 - **Symbols sit between the two.** They caught 185 conflicts (72%) and flagged 98 clean merges (15%), more than line ranges in git/git (23% against 13%) and about the same in the other two. They catch edits in different lines of one function, which Git merges cleanly but which may still break at run time. Git's verdict cannot score that benefit, so these rows understate it.
-- **The 24-hour window misses conflicts with older mainline commits.** It is a real limit of the default look-back on branches that live for days. Use `--hours` with a larger number, or run the whole-branch comparison.
+- **The 24-hour window misses conflicts with older mainline commits.** It is a real limit of the default look-back on branches that live for days. Use `--hours` with a larger number, `--since fork` (no time limit: everything on the target since it left your branch), or run the whole-branch comparison.
 - **The preview row is not free of false alarms here** (57 of 642, 9%, mostly in emacs). It flags a merge when the two *states* conflict, even if the branch merged the mainline in and resolved it before the final merge. That conflict was real at the time, but the reference counts the merge as clean. Every row shares this pessimism about false alarms.
 - **The final-parents columns repeat each predictor on P1 and P2.** The preview must agree with the reference there (all caught, none flagged) because it is the same engine, so it is a consistency check and not a result. The other rows show how far each cheaper predictor is from Git on the same inputs.
+
+### Cost of `--since fork`
+
+`swai overlap --since fork` has no time limit, so it reads every mainline commit since your branch left it. The table times it against the default 24 hours with `experiments/since_timing.py`, on the same three pinned repositories (on Linux with Git 2.43, warm cache, median of three runs). Each run edits up to 15 files that the mainline changed since the fork, appending a line to each (uncommitted), so the edits are synthetic: the last column shows what each window can see, not how often a real edit conflicts.
+
+| Repository | Fork age | Mainline commits since | Path scan 24 h / fork | Line ranges 24 h / fork | Files flagged by path scan, 24 h / fork |
+|---|---|---:|---:|---:|---:|
+| git | 3 days | 17 | 0.91 s / 0.76 s | 0.57 s / 0.93 s | 0 / 15 of 15 |
+| git | 14 days | 95 | 0.41 s / 0.43 s | 0.42 s / 0.80 s | 0 / 15 of 15 |
+| cpython | 3 days | 68 | 0.42 s / 0.47 s | 0.48 s / 0.87 s | 1 / 15 of 15 |
+| cpython | 14 days | 207 | 0.41 s / 0.51 s | 0.36 s / 1.04 s | 0 / 15 of 15 |
+| emacs | 3 days | 8 | 0.67 s / 0.70 s | 0.78 s / 1.21 s | 1 / 9 of 9 |
+| emacs | 14 days | 1987 | 0.43 s / 0.67 s | 0.43 s / 1.24 s | 0 / 15 of 15 |
+
+Whole-branch comparison cost at most 1.24 s here, against 0.91 s at most for 24 hours, even with 1987 mainline commits to read. The 24-hour default stays. `--since fork` is the "whole branch" comparison of the replay above, so its catch and false-alarm rates are the whole-branch rows, set against the 24-hour rows (path scan: whole branch against 24 hours; line ranges and symbols likewise). Whether `fork` should become the default is the maintainer's decision, not a result of this report.
 
 ### Limits
 
@@ -91,7 +106,9 @@ Scans of two selected paths across 130 registered checkouts took 0.79, 0.71 and 
 
 In an XFS image, three full checkout copies used 5.774 GB before sharing and 2.462 GB after, a 57.4% reduction. The three copies were not identical (11,077, 11,060 and 9,598 tracked files, the third using about a third less disk), and k identical copies can save at most 1 − 1/k, so three can save at most 67% and the measured figure is not a ceiling for larger fleets. Ten live checkouts accounted for 21.36 GB of allocated file data on a shared image using 2.95 GB of host blocks, a difference of 18.41 GB before backup costs (about 18.40 GB after subtracting retained remote backup bytes). The sample excludes editor caches, separate editor copies and untracked content outside the checkouts. A later reading of a live fleet (Unannounced PC game (Unity), 124 agent workspaces on Linux XFS, measured Dec 18, 2026) found 267.7 GB of workspace files (1.43 million files, 2.16 GB each) using 44.3 GB of disk, 83% saved, or 31.0 GB for the workspace files alone, 88%. The disk figure is the volume's used space of 53.8 GB minus 9.5 GB of separate editor copies, and includes the shared base, the objects store, leftover staging copies, 20.8 MB of backup archives, filesystem metadata and about 12 GB in directories that could not be itemized. File extents were read with `FS_IOC_FIEMAP` and shared blocks counted once. Library, Temp, Logs, `obj`, `.vs` and `UserSettings` folders, editor copies and cloud backups are excluded. A second reading is planned for Dec 25.
 
-### Token use in controlled conflict tests
+### Token use in controlled conflict tests (pilot)
+
+This is a pilot, not an established result: 12 trials, four synthetic tasks, one model at low effort, one run each. The README only points here. A larger rerun on real conflicts is needed before it is a claim.
 
 Twelve paired trials used four small synthetic tasks in disposable Git repositories with Codex at low reasoning effort. Only the second agent is counted. Warned sessions used 18.7% fewer total tokens when the agent ran the check itself (117,905 fewer across 8 pairs) and 35.1% fewer when the check output was appended to the prompt (110,787 fewer across 4 pairs). All 12 blind runs hit a real rebase conflict and all 12 warned runs reordered cleanly. These are small tests. They cannot establish savings on large real conflicts, and cache behavior varies between sessions. No dollar saving is inferred.
 

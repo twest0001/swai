@@ -574,7 +574,7 @@ def build_parser():
     parser = Parser(prog="swai-store", description=STORE_DOC, epilog=STORE_EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai-store 0.1.16")
+                        version="swai-store 0.1.17")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")

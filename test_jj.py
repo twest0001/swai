@@ -2,6 +2,7 @@
 
 To run them without installing jj system-wide, put a jj binary on PATH or in $SWAI_TEST_JJ_DIR.
 """
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,21 @@ class JjTests(Base):
         self.assertTrue(found["binary"])
         self.assertEqual(found["peers"][0]["intersections"], 1)
 
+    def test_since_fork_has_no_time_limit(self):
+        # A change in workspace two, committed five days ago, on a line that this workspace also edits.
+        self.edit(self.two, 10, "theirs")
+        old = dict(self.env, JJ_TIMESTAMP=(datetime.now(timezone.utc)-timedelta(days=5)).isoformat())
+        self.run_in(self.two, "jj", "commit", "-m", "old change", env=old)
+        self.edit(self.one, 10, "mine")
+        recent = self.overlap(self.one, "--check")
+        self.assertEqual(recent["paths"], [])   # outside the default 24 hours
+        for flags in (["--since", "24h"], ["--hours", "24"]):
+            self.assertEqual(self.overlap(self.one, *flags, "--check")["paths"], [], flags)
+        for flags in (["--since", "fork"], ["--since", "200h"]):
+            self.assertEqual(self.overlap(self.one, *flags, "--check", code=2)["paths"], ["code.txt"], flags)
+        self.swai(self.one, "overlap", "--since", "soon", *self.flags, code=1)
+        self.swai(self.one, "overlap", "--since", "fork", "--hours", "5", *self.flags, code=1)
+
     def test_planned_lines_and_before_write(self):
         self.edit(self.two, 10, "theirs")
         near = self.before(self.one, "code.txt", "--lines", "10-10", "--check", code=2)
@@ -180,7 +196,7 @@ class JjTests(Base):
         # Git still reads a colocated main workspace without jj. Secondary workspaces need it.
         if self.colocate:
             done = self.swai(self.one, "overlap", "--json", env=env)
-            self.assertNotIn("vcs", json.loads(done.stdout))
+            self.assertEqual(json.loads(done.stdout)["vcs"], "git")
             done = self.swai(self.one, "worktrees", env=env)
             self.assertIn("jj is not installed", done.stderr)
             self.assertIn("git", done.stdout)
@@ -207,11 +223,11 @@ class ColocatedTests(Base):
     def test_git_is_the_default_in_a_colocated_workspace(self):
         (self.one/"code.txt").write_text(LINES.replace("line 5\n", "mine\n"))
         for cwd in (self.one, self.two):
-            self.assertNotIn("vcs", self.overlap(cwd, "--target", "main"))   # the Git schema is unchanged
+            self.assertEqual(self.overlap(cwd, "--target", "main")["vcs"], "git")   # Git is the default
         # Git lists the jj workspace that has no commit among its worktrees. It skips that one.
         done = self.swai(self.one, "overlap", "--peer", "--json")
         self.assertIn("Jujutsu workspace", done.stderr)
-        self.assertNotIn("vcs", json.loads(done.stdout))
+        self.assertEqual(json.loads(done.stdout)["vcs"], "git")
         self.swai(self.one, "overlap", "--peer", str(self.three), code=1)
         # Asking for Jujutsu reads the same checkout through jj, and sees every workspace.
         self.assertEqual(self.overlap(self.one, "--vcs", "jj", "--peer")["vcs"], "jj")

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [docs/EMBEDDING.md](docs/EMBEDDING.md): how an orchestrator calls swai before it starts an agent and before it marks the work ready, using exit codes and the versioned JSON, with Python and TypeScript examples that `test_embedding.py` runs.
+- README: the token-saving figure is no longer stated as a bullet. It stays in the report as a pilot result with its limits (the numbers are unchanged).
+- `swai overlap --since 24h|fork`: `--since 36h` is the same as `--hours 36`, and `--since fork` drops the time limit so every commit on the target since it left your branch is compared (Git and Jujutsu). The default stays 24 hours; `"since": "fork"` in `~/.config/swai/site.json` changes it for one machine. `--since` and `--hours` together are an error.
+- `experiments/since_timing.py` times `overlap` with a 24 hour window and with `--since fork` on the three public replay repositories; the run times are in docs/PUBLIC-REPORT.md (whole branch cost at most 1.24 s on the largest case). The default window stays 24 hours.
 - Warn about files that someone else has opened for edit in Perforce, read-only: `before-write`, `overlap`, the agent hooks and the MCP tools ask `p4 fstat -Ro` and report each other user and client with the change number, plus locks and exclusive (`+l`) checkouts, as `locks` rows with `"kind": "perforce"` and a new `perforce` field (`ok`, `unavailable` or `null`; schema stays 1). It runs only when the checkout has Perforce settings (`P4CLIENT`, `P4PORT`, a `P4CONFIG` file, or `"perforce": true` in `site.json`) and `SWAI_PERFORCE=off` skips it. swai never runs `p4 edit`, `lock`, `submit` or anything else that changes Perforce, and a missing `p4` or server means `unavailable`, not an error. See [docs/PERFORCE.md](docs/PERFORCE.md). Tested with a fake `p4`; not yet against a real server.
 - Lock rows now carry `kind` (`lfs` for Git LFS locks).
 - JSON output is versioned: `overlap --json`, `before-write --json` and `report --json` now start with `"schema": 1` and `"vcs"` (`git` or `jj`, always present). [docs/JSON.md](docs/JSON.md) lists every field, its type and the exit codes, and `test_json.py` fails if a field is removed, renamed or retyped without a new schema number. Existing fields are unchanged.
@@ -12,6 +16,14 @@
 - Warn before editing a binary file that another worktree already changed, with or without planned lines: Git cannot merge binaries.
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
+
+## 0.1.17
+
+- test_jj: Git runs report vcs git now; a real jj check for --since fork
+- Embedding guide for orchestrators, with tested Python and TypeScript examples
+- README: the token figure is a pilot result and lives in the report
+- Time overlap --since fork against 24h on git, cpython and emacs; add the timing script
+- overlap --since 24h|fork: a time window or everything since the branch point
 
 ## 0.1.16
 

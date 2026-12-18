@@ -91,8 +91,9 @@ class Tests(unittest.TestCase):
         self.git("init", "-q", "nested")
         with patch.dict(os.environ, SWAI_BACKUP_DIR=str(self.two/"vault"), SWAI_RCLONE_REMOTE=""):
             result = subprocess.run([STORE, "-C", self.one, "backup"], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stderr.splitlines(), ["swai: warning: skipping nested Git repository 'nested'"])
+        # One comparison, so a rare failure under load shows the error text and not just the exit code.
+        self.assertEqual((result.returncode, result.stderr.splitlines()),
+                         (0, ["swai: warning: skipping nested Git repository 'nested'"]), result.stdout)
 
     def test_init(self):
         before = self.git("status", "--porcelain")
