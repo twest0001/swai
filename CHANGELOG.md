@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows: `swai store clone` and the other storage commands no longer fail at start-up with `No module named 'fcntl'`. `fcntl` is imported only where it exists (swai-store, the archive code and the core), a missing one means no file lock and "storage sharing unavailable" instead of a crash, and `test_portable.py` runs the commands with `fcntl`, `termios`, `pwd`, `grp` and `resource` hidden so Linux catches this.
+- Backups wait while the machine's load average is above 30 (up to 60 s) and then stop with "load guard timed out". `SWAI_LOAD_LIMIT` or `"load_limit"` in `~/.config/swai/site.json` changes the 30.
 - [docs/EMBEDDING.md](docs/EMBEDDING.md): how an orchestrator calls swai before it starts an agent and before it marks the work ready, using exit codes and the versioned JSON, with Python and TypeScript examples that `test_embedding.py` runs.
 - README: the token-saving figure is no longer stated as a bullet. It stays in the report as a pilot result with its limits (the numbers are unchanged).
 - `swai overlap --since 24h|fork`: `--since 36h` is the same as `--hours 36`, and `--since fork` drops the time limit so every commit on the target since it left your branch is compared (Git and Jujutsu). The default stays 24 hours; `"since": "fork"` in `~/.config/swai/site.json` changes it for one machine. `--since` and `--hours` together are an error.
@@ -16,6 +18,11 @@
 - Warn before editing a binary file that another worktree already changed, with or without planned lines: Git cannot merge binaries.
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
+
+## 0.1.18
+
+- test_portable: use the address the export scan allows
+- Windows: import fcntl only where it exists; test the programs with POSIX-only modules hidden
 
 ## 0.1.17
 

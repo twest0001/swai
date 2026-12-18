@@ -7,7 +7,7 @@ below (and 'swai warm --apply') to this module when it is installed.
 """
 import argparse
 import collections
-import fcntl
+import errno
 import json
 import os
 from pathlib import Path
@@ -21,6 +21,10 @@ import subprocess
 import sys
 import tempfile
 import time
+try:
+    import fcntl   # POSIX only
+except ImportError:
+    fcntl = None
 
 # What this module borrows from the swai core. bind() fills these in, so the module also runs
 # when the core is a script, an installed module or a zipapp.
@@ -68,6 +72,13 @@ def files(root, minimum):
             yield (st.st_dev, oid, st.st_size), path, st
 
 
+def ioctl(fd, request, arg, mutate=False):
+    """fcntl.ioctl, or "unsupported" where there is no fcntl (Windows): callers already fall back."""
+    if fcntl is None:
+        raise OSError(errno.ENOTSUP, "this system call needs Linux")
+    return fcntl.ioctl(fd, request, arg, mutate)
+
+
 def shared_ranges(fd, size):
     # Linux FS_IOC_FIEMAP, synchronous mapping. Ignore holes, unknown
     # physical addresses, delayed allocation and encoded extents.
@@ -75,7 +86,7 @@ def shared_ranges(fd, size):
     while start < size:
         buf = bytearray(32 + 56*128)
         struct.pack_into("=QQIIII", buf, 0, start, size-start, 1, 0, 128, 0)
-        fcntl.ioctl(fd, 0xc020660b, buf, True)
+        ioctl(fd, 0xc020660b, buf, True)
         count, = struct.unpack_from("=I", buf, 20)
         if not count:
             return
@@ -110,7 +121,7 @@ def share(src, dst, size):
     while offset < size:
         buf = bytearray(struct.pack("=QQHHIqQQiI", offset, size-offset, 1, 0, 0,
                                     dst, offset, 0, 0, 0))
-        fcntl.ioctl(src, 0xc0189436, buf, True)
+        ioctl(src, 0xc0189436, buf, True)
         done, result = struct.unpack_from("=Qi", buf, 40)
         if result == 1:
             break
@@ -199,7 +210,7 @@ def clone_file(source, dest, meta=True, st=None):
     try:
         dst = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            fcntl.ioctl(dst, 0x40049409, src)  # Linux FICLONE
+            ioctl(dst, 0x40049409, src)  # Linux FICLONE
             if st is not None:
                 os.fchmod(dst, stat.S_IMODE(st.st_mode))
                 os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
@@ -574,7 +585,7 @@ def build_parser():
     parser = Parser(prog="swai-store", description=STORE_DOC, epilog=STORE_EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai-store 0.1.17")
+                        version="swai-store 0.1.18")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")

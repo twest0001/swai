@@ -3,8 +3,10 @@
 import sys
 import argparse
 import datetime
-if sys.platform != "win32":
-    import fcntl
+try:
+    import fcntl   # POSIX only
+except ImportError:
+    fcntl = None
 import hashlib
 import json
 import os
@@ -44,7 +46,7 @@ def guard(extra=0):
         # exceed it throughout a clone even with plenty of free disk space.
         if not sys.platform.startswith("linux") or not hasattr(os, "getloadavg"):
             return
-        if os.getloadavg()[0] <= 30:
+        if os.getloadavg()[0] <= float(os.environ.get("SWAI_LOAD_LIMIT") or SITE.get("load_limit", 30)):
             return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -566,7 +568,7 @@ def portable_backup(root, keep=5, prune=False):
     if os.name != "nt" and directory.stat().st_mode & 0o077:
         raise ValueError("backup directory must be private (chmod 700)")
     with tempfile.TemporaryDirectory(dir=directory) as folder, (directory/".lock").open("a") as lock:
-        if os.name != "nt":
+        if fcntl:
             fcntl.flock(lock, fcntl.LOCK_EX)
         elif sys.platform == "win32":
             import msvcrt

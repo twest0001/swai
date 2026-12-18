@@ -2,6 +2,7 @@
 """swai — Shared Worktree AI. Python 3.10+ and Git."""
 import os
 import contextlib
+import errno
 import io
 import signal
 import argparse
@@ -10,8 +11,10 @@ import collections
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-if os.name != "nt":
-    import fcntl
+try:
+    import fcntl   # POSIX only; Windows uses no lock here and no extent ioctl
+except ImportError:
+    fcntl = None
 import json
 from pathlib import Path
 import re
@@ -1196,7 +1199,7 @@ def record_overlap(root, started, matched, completed, args):
     log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     row = overlap_row(root, started, matched, completed, args)
     with Path(str(log)+".lock").open("a") as lock:
-        if os.name != "nt":
+        if fcntl:
             fcntl.flock(lock, fcntl.LOCK_EX)
         if completed and args.head and row["event"] in {"train", "integration"}:
             row["duplicate"] = args.duplicate = previous_preview(log, row)
@@ -1208,7 +1211,7 @@ def record_overlap(root, started, matched, completed, args):
 def append_log(log, row):
     fd = os.open(log, os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "a") as stream:
-        if os.name != "nt":
+        if fcntl:
             fcntl.flock(fd, fcntl.LOCK_EX)
         print(json.dumps(row), file=stream, flush=True)
 
@@ -1612,7 +1615,7 @@ def read_log(since, common, managed):
         if not logfile.exists():
             continue
         with logfile.open() as stream:
-            if os.name != "nt":
+            if fcntl:
                 fcntl.flock(stream, fcntl.LOCK_SH)
             for line in stream:
                 try:
@@ -2348,6 +2351,8 @@ def file_map(fd, size):
     while start < size:
         buf = bytearray(32 + 56*128)
         struct.pack_into("=QQIIII", buf, 0, start, size-start, 0, 0, 128, 0)
+        if fcntl is None:
+            raise OSError(errno.ENOTSUP, "extent maps need Linux")
         fcntl.ioctl(fd, 0xc020660b, buf, True)
         count, = struct.unpack_from("=I", buf, 20)
         if not count:
@@ -2981,7 +2986,7 @@ def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai 0.1.17")
+                        version="swai 0.1.18")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")
