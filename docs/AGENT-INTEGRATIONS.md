@@ -3,9 +3,9 @@
 Two integrations put swai's conflict check where the agent already works, so nobody has to remember to run it.
 
 - **Pre-edit hook.** Before Claude Code, Cursor or Codex changes a file, swai runs `before-write` and tells the agent when another worktree already changed that file or those lines.
-- **MCP server.** `swai mcp` serves `swai_before_write`, `swai_overlap` and `swai_precise` as tools that return JSON, for any client that speaks MCP.
+- **MCP server.** `swai mcp` serves `swai_before_write`, `swai_overlap` and `swai_precise` as tools that return JSON, for any client that speaks MCP. It also serves `swai_claim`, `swai_claims` and `swai_release` for [claims](CLAIMS.md).
 
-Both are read-only. They never edit, merge or delete anything, and they never run a command you did not install. Both need `swai` on the `PATH` of the agent's process. Check with `swai --version`.
+The hook is read-only, and so are the three check tools. They never edit, merge or delete anything, and they never run a command you did not install. The only thing the server can write is a claim: a small record in the shared git directory. Both need `swai` on the `PATH` of the agent's process. Check with `swai --version`.
 
 ## Copy-paste setup
 
@@ -39,7 +39,9 @@ For each edit the agent is about to make, swai checks the file, and for `Edit` a
 | --- | --- |
 | Nobody else touched the file | Nothing. |
 | Another worktree changed overlapping lines, or the file when the lines are unknown | The first edit is stopped with a short report. The agent reads it, then repeats the edit. The repeat goes through. |
+| A binary file another worktree changed, or a file locked in Git LFS by someone else | The first edit is stopped. Binaries cannot be merged, so line ranges do not matter. The report names the worktree or the lock owner. |
 | Another worktree changed the same file but different lines | A note next to the tool result. The edit is not stopped. |
+| Another agent [claimed](CLAIMS.md) those lines or that file | Same as an overlapping change: the first edit is stopped once with who claimed what and for how long. A claim on other lines of the file is a note. |
 | swai fails, is missing, is not a Git checkout, or takes longer than 20 seconds | Nothing. The hook never blocks work because of its own failure. |
 
 "Stopped once" is per session, file and peer state. A new session, or a change in what the peers did, warns again. Names from other checkouts are quoted as data and cleaned of control characters.
@@ -149,9 +151,12 @@ The server speaks JSON-RPC over standard input and output with no extra packages
 
 | Tool | Arguments | Same as |
 | --- | --- | --- |
-| `swai_before_write` | `path`, optional `lines` such as `12-18`, optional `repo` | `swai before-write PATH --lines A-B --check --json` |
+| `swai_before_write` | `path`, optional `lines` such as `12-18`, optional `symbols`, optional `repo` | `swai before-write PATH --lines A-B --symbol NAME --check --json` |
 | `swai_overlap` | optional `paths`, `target`, `peers` (default true), `hours`, `repo` | `swai overlap --peer --check --json -- PATH...` |
 | `swai_precise` | optional `target`, `paths`, `peers` (default false), `repo` | `swai overlap --precise --check --json` |
+| `swai_claim` | `entries` (`PATH`, `PATH:A-B` or `PATH::SYMBOL`), optional `ttl`, `agent`, `note`, `repo` | `swai claim add --check --json -- ENTRY...` |
+| `swai_claims` | optional `path`, `mine`, `repo` | `swai claim list --json` |
+| `swai_release` | `ids` or `all`, optional `repo` | `swai claim release --json` |
 
 Each result is the command's JSON plus a status:
 
@@ -164,7 +169,9 @@ Each result is the command's JSON plus a status:
 }
 ```
 
-`status` is `clean` (exit 0), `overlap` (exit 2, `before_write` and `overlap`), `conflict` (exit 2, `precise`) or `error` (exit 1 or a malformed call, with `isError` set and the message in `error`). A malformed request, such as an unknown tool or a path starting with `/`, is also an error result. `swai_precise` lists conflicting paths and line ranges from Git's merge preview. A clean preview covers only the inputs it saw.
+`status` is `clean` (exit 0), `overlap` (exit 2, `before_write`, `overlap` and `claim`; the claim is recorded anyway), `conflict` (exit 2, `precise`), `claimed`, `ok` or `released` (the claim tools, exit 0) or `error` (exit 1 or a malformed call, with `isError` set and the message in `error`). A malformed request, such as an unknown tool or a path starting with `/`, is also an error result. `swai_precise` lists conflicting paths and line ranges from Git's merge preview. A clean preview covers only the inputs it saw. In a Unity project the `report` also carries a `unity` object (duplicate GUIDs, orphaned `.meta` files, YAML conflicts; see [Unity projects](UNITY.md)), and a duplicate GUID or orphan makes `swai_overlap` and `swai_precise` return exit 2 even when Git reports no conflict.
+
+`swai_before_write` and `swai_overlap` also report binary files and Git LFS locks. `report.binary` is true when the file is binary (each peer then has `binary: true`), `report.locks` lists locks held by someone else as `path`, `owner`, `id` and `locked_at`, and `report.lfs` is `ok` when the LFS server answered, `unavailable` when `git-lfs` or a server is missing, and null when no checked file is under LFS. A lock makes the status `overlap`. In `swai_precise` locks on planned paths are listed under `advisory`, not as conflicts. Set `SWAI_LFS_LOCKS=off` to skip the server query.
 
 Not exposed on purpose: `--semantic`, which runs a command you supply, and every backup, restore, clone and dedupe command. A tool call can append a line to swai's local overlap log, as the command line does. It changes nothing in the repository.
 

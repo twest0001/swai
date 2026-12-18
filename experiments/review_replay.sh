@@ -114,7 +114,7 @@ PY
 "$py" -m pip install --no-deps --target "$scratch/installed" dist/swai_worktree-*.whl
 export PYTHONPATH="$scratch/installed"
 for tool in "$scratch/installed/bin/swai" "$repo/dist/swai.pyz" "$repo/dist/swai-linux-x86_64"; do
-    "$tool" --version | grep -Fx 'swai 0.1.7'
+    "$tool" --version | grep -Fx 'swai 0.1.8'
     SWAI_BIN="$tool" examples/demo/run-demo.sh | grep -Fx 'main        clean, checks passed'
     unset PYTHONPATH
     echo "PASS $(basename "$tool")"

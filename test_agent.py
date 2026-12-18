@@ -202,10 +202,12 @@ class ServerTests(Base):
         self.assertEqual(info["serverInfo"]["name"], "swai")
         self.assertIn("tools", info["capabilities"])
         tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
-        self.assertEqual(set(tools), {"swai_overlap", "swai_before_write", "swai_precise"})
-        for tool in tools.values():
+        self.assertEqual(set(tools), {"swai_overlap", "swai_before_write", "swai_precise",
+                                      "swai_claim", "swai_claims", "swai_release"})
+        for name, tool in tools.items():
             self.assertEqual(tool["inputSchema"]["type"], "object")
-            self.assertTrue(tool["annotations"]["readOnlyHint"])
+            # Only claims write anything: a small record in the shared git directory.
+            self.assertEqual(tool["annotations"]["readOnlyHint"], name not in ("swai_claim", "swai_release"))
         self.assertEqual(tools["swai_before_write"]["inputSchema"]["required"], ["path"])
         self.assertEqual(replies[2]["result"], {})
         self.assertEqual(replies[3]["error"]["code"], -32601)

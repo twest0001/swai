@@ -10,6 +10,8 @@ import zipfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("platform", nargs="?")
+parser.add_argument("--pyz-only", action="store_true",
+                    help="build only the wheel and swai.pyz (skips the native binary), for packaging checks")
 args = parser.parse_args()
 arch = {"amd64":"x86_64", "aarch64":"arm64"}.get(platform.machine().lower(), platform.machine().lower())
 expected = {"linux":"linux", "darwin":"macos", "win32":"windows"}[sys.platform]+"-"+arch
@@ -33,6 +35,8 @@ with tempfile.TemporaryDirectory() as folder:
             if package.read("swai_guide/AGENTS.md") != guide:
                 sys.exit("Mismatched agent guide")
     subprocess.run([py, out/"swai.pyz", "--version"], check=True)
+    if args.pyz_only:
+        sys.exit(0)
     subprocess.run([py, "-m", "PyInstaller", "--onefile", "--noupx", "--name", "swai-"+expected,
                     "--distpath", out, "--paths", staged, "--add-data",
                     str(staged/"swai_guide/AGENTS.md")+":swai_guide", staged/"__main__.py"], cwd=tmp, check=True)

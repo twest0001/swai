@@ -79,12 +79,18 @@ swai before-write src/a.py --lines 12-18 --check       # just before editing
 swai overlap --target main --precise --check           # before reporting ready
 swai overlap --target main --peer --symbols            # same function or class, needs tree-sitter
 swai overlap --target main --peer --by-path            # any shared file (more false alarms)
+swai claim add src/a.py:12-18 src/b.py::parse --ttl 2h # tell other agents what you are about to edit
+swai claim list; swai claim release --all              # who claimed what; drop yours when done
 ```
 
 - **Before an edit** swai compares the lines each side changed since the common ancestor, in your files and in sibling worktrees and recent commits. Two changes that touch or overlap count, because Git reports touching edits as a conflict. One change made on both sides, such as a cherry-pick, does not. A planned file with no line range is shown as a **note** with the other side's changed lines and does not fail `--check`; give a range as `path:START-END` to compare it. Predictions of this kind agree with Git's own result on random single-hunk edits in the test suite.
+- **Binary files and Git LFS locks.** Git cannot merge a binary, so a second change to one is always a conflict, whatever lines you plan. `before-write` and `overlap` treat a file as binary when `.gitattributes` says so (`binary`, `-diff`, `merge=binary`, `filter=lfs`) or when its first 8000 bytes hold a NUL byte, and report it as changed in a peer worktree even if you give lines (`"binary": true` in the JSON). For files under Git LFS or marked `lockable`, swai also asks `git lfs locks` and reports locks held by someone else as `locks` (exit 2 with `--check`). That needs `git-lfs` and a configured server; without one the check is skipped (`"lfs": "unavailable"`) and only the local worktree comparison runs. Set `SWAI_LFS_LOCKS=off`, or `"lfs_locks": false` in `~/.config/swai/site.json`, to skip the server query. The agent hook and the MCP tools show both.
 - **With `--symbols`** both sides are widened to the function or class they touch, so two edits in different lines of one function warn. It needs `tree-sitter` and the grammar of the language (`python -m pip install 'swai-worktree[symbols]'` once the package is published, or install `tree-sitter` and the `tree-sitter-*` grammars yourself). Languages without a grammar are compared by lines. Set `"symbols": true` in the site file to make it the default.
+- **Declared intent.** `swai claim add` announces the files, lines or symbols you are about to edit. Claims live in the shared git directory, expire on their own, and `before-write`, the hooks and the MCP server warn when another worktree claimed what you are about to edit. They never lock or change a file. See [docs/CLAIMS.md](docs/CLAIMS.md).
 - **Before integration** use the precise preview. It snapshots local changes, including non-ignored untracked files, in a temporary Git repository and merges them against **committed** target history. Use `--head branch` for a committed revision alone. Ranges are positions in the merged file including Git conflict markers. Binary conflicts may have no ranges. With `--check`, clean exits 0, a match exits 2 and a command error exits 1. A semantic check also gates on conflicts, and a command that runs and fails exits 3. Use `--json` on overlap, before-write or report for machine-readable results.
 - **Before testing** the optional semantic command runs in a temporary checkout of the merged result, only if Git can merge the changes. **It executes with your account's permissions.** See [Safety](#safety-and-secrets).
+
+- **In a Unity project** an asset and its `.meta` file count as one unit. The preview flags GUIDs used by two assets, assets left without a `.meta` (or the reverse) by a merge, and tells you whether UnityYAMLMerge would resolve a conflicted `.unity`, `.prefab` or `.asset` file. See [Unity projects](docs/UNITY.md).
 
 Each overlap appends a record to a local log, and `swai report --since 24h` summarizes warnings against the merges that followed.
 
@@ -106,9 +112,10 @@ The conflict preview needs no reflinks and works on any filesystem Git runs on. 
 | Linux x86-64 or ARM64 | `swai-linux-x86_64` or `swai-linux-arm64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | macOS Apple silicon or Intel | `swai-macos-arm64` or `swai-macos-x86_64` | Rename to `swai`, then `chmod +x swai` and `./swai --version` |
 | Windows x86-64 | `swai-windows-x86_64.exe` | Rename to `swai.exe` and run `.\swai.exe --version` in PowerShell |
+| macOS or Linux with Homebrew | the `swai.pyz` release asset, via the tap | `brew install twest0001/swai/swai` |
 | Python 3.10+ | `swai.pyz` or the wheel | `python swai.pyz --version` or `python -m pip install swai_worktree-VERSION-py3-none-any.whl` |
 
-Compare a download with `SHA256SUMS` before use. Git must be installed separately. The distribution name is `swai-worktree`. It is not on PyPI yet, so install the wheel from Releases in a dedicated environment. Do not run `pip install swai`: another distribution installs a command with that name. The wheel installs both `swai` and `swai-store`. The single-file builds run the add-on as `swai store ...`. For a source install run `python -m pip install .` inside a virtual environment. The standalone script embeds the [agent guide](AGENTS.md), and `swai init` works without adjacent files.
+Homebrew installs the release `swai.pyz` with Homebrew's Python and Git and checks its checksum. It installs both `swai` and `swai-store`. The formula lives in [packaging/homebrew](packaging/homebrew); each release also carries it as the `swai.rb` asset. Compare a download with `SHA256SUMS` before use. Git must be installed separately, except with Homebrew. The distribution name is `swai-worktree`. It is not on PyPI yet, so install the wheel from Releases in a dedicated environment. Do not run `pip install swai`: another distribution installs a command with that name. The wheel installs both `swai` and `swai-store`. The single-file builds run the add-on as `swai store ...`. For a source install run `python -m pip install .` inside a virtual environment. The standalone script embeds the [agent guide](AGENTS.md), and `swai init` works without adjacent files.
 
 From source, keep `swai-archive`, `swai-store` and `swai-agent` beside `swai`, run it from a checkout or select one with `-C`, and on Windows use `python swai`. Python 3.10 or newer and Git with `merge-tree --write-tree` support are required.
 
@@ -148,15 +155,16 @@ The CLI never deletes a workspace, overwrites an existing restore destination, p
 - Merge preview with local edits and untracked files, `--check` exit codes and JSON output.
 - Hooks for Claude Code, Cursor and Codex and an MCP server ([docs](docs/AGENT-INTEGRATIONS.md)).
 - Pull request conflict matrix with a merge order, as a GitHub Action and GitLab template ([docs](docs/PR-MATRIX.md)). Use the Action from a pinned commit until its `v0` tag is published.
+- Jujutsu (`jj`) workspaces: list them with `swai worktrees` and preview overlaps between workspaces and changes ([docs](docs/JUJUTSU.md)). Git stays the default.
+- Unity awareness in the preview: `.meta` files travel with their asset, duplicate GUIDs and orphaned `.meta` files are flagged, and UnityYAMLMerge says whether a conflicted scene or prefab would resolve ([docs](docs/UNITY.md)).
+- Warm copy-on-write cloning of a Unity Library or Unreal DerivedDataCache into each new workspace (`swai warm`).
 - Verified backups, restore, clone and dedupe in the `swai-store` add-on.
 
 **Planned, in no fixed order and with no dates**
 
-- PyPI and Homebrew packages, once the maintainers decide on them.
+- A PyPI package, once the maintainers decide on it.
 - Declared intent, so agents announce files or symbols before editing.
 - Git LFS lock awareness: warn on locked or already-changed binaries.
-- Game-engine awareness: Unity `.meta` files, UnityYAMLMerge in the preview, and warm copy-on-write cloning of a Unity Library or Unreal DerivedDataCache into each new workspace.
-- Jujutsu (`jj`) support.
 - Plastic SCM and Perforce only if users who run them ask.
 - Moving more of the code between `swai` and `swai-store` so the preview ships without the storage code.
 
@@ -164,7 +172,7 @@ Ideas and votes are welcome in [Discussions](https://github.com/twest0001/swai/d
 
 ## Local logs and configuration
 
-The optional `~/.config/swai/site.json` is a trusted JSON object. `log` overrides the log path, `repo` sets the default report checkout and `published` can select its history repository. `symbols` turns on symbol comparison. `reserve` sets minimum free bytes on the backup volume. On Linux, `guard_timeout` limits the wait when the one-minute load average exceeds 30 (default 60 seconds). `git_timeout` sets the subprocess timeout in seconds. **A `semantic` argument array can run programs as you** when you pass `--semantic` without a command, and `semantic_timeout` limits that job in seconds. Review configuration and local Git filters and drivers before use. At 10 MiB the log rotates to `.1`, replacing the previous generation, and reports read both.
+The optional `~/.config/swai/site.json` is a trusted JSON object. `log` overrides the log path, `repo` sets the default report checkout and `published` can select its history repository. `symbols` turns on symbol comparison. `unity` set to `false` turns off the Unity checks, and `unity_yaml_merge` names the UnityYAMLMerge to run on conflicted Unity YAML (a path or a command array, trusted like `semantic`). `reserve` sets minimum free bytes on the backup volume. On Linux, `guard_timeout` limits the wait when the one-minute load average exceeds 30 (default 60 seconds). `git_timeout` sets the subprocess timeout in seconds. **A `semantic` argument array can run programs as you** when you pass `--semantic` without a command, and `semantic_timeout` limits that job in seconds. Review configuration and local Git filters and drivers before use. At 10 MiB the log rotates to `.1`, replacing the previous generation, and reports read both.
 
 ## Warm Unity and Unreal caches
 

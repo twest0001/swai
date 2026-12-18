@@ -17,7 +17,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install PyYAML tree-sitter tree-sitter-python
-      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_replay.py test_archive.py test_agent.py test_prs.py test_release.py test_inprogress_replay.py
+      - name: Install Jujutsu for test_jj.py
+        run: |
+          url=https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/jj.tar.gz" "$url"
+          echo "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e  $RUNNER_TEMP/jj.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/jj"
+          tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/jj"
+          echo "SWAI_TEST_JJ_DIR=$RUNNER_TEMP/jj" >> "$GITHUB_ENV"
+      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py
   preview:
     # The conflict-preview commands on every platform we claim. Storage stays Linux-only.
     runs-on: ${{ matrix.os }}
@@ -35,7 +43,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: git --version
-      - run: python -m unittest -v test_preview.py
+      - run: python -m unittest -v test_preview.py test_unity.py
   pr-matrix:
     # Smoke test of the Action itself on a real runner. Read-only: it posts nothing.
     runs-on: ubuntu-latest
@@ -164,3 +172,47 @@ jobs:
           } finally {
             Dismount-DiskImage -ImagePath $vhd
           }
+  homebrew:
+    # Builds the formula from source on macOS the way a tap user would, using a local tap.
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the zipapp the formula installs
+        run: |
+          set -eu
+          python -m pip install "setuptools>=68" wheel
+          python tools/build_release.py --pyz-only
+          (cd dist && shasum -a 256 swai.pyz > SHA256SUMS)
+          version=$(python dist/swai.pyz --version | awk '{print $2}')
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+      - name: Create a local tap with the release URL form
+        run: |
+          set -eu
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1
+          brew tap-new --no-git local/swai
+          tap=$(brew --repository local/swai)
+          python tools/update_formula.py "$TAG" dist/SHA256SUMS --out "$tap/Formula/swai.rb"
+          brew style local/swai
+          brew audit --strict --formula local/swai/swai
+      - name: Install from source and run the formula test
+        run: |
+          set -eu
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1
+          tap=$(brew --repository local/swai)
+          # The release asset does not exist yet, so install the zipapp built above. Homebrew
+          # reads the version from the URL, so keep the release directory name in the path.
+          mkdir -p "$RUNNER_TEMP/$TAG"
+          cp dist/swai.pyz "$RUNNER_TEMP/$TAG/swai.pyz"
+          python tools/update_formula.py "$TAG" dist/SHA256SUMS --url "file://$RUNNER_TEMP/$TAG/swai.pyz" \
+            --out "$tap/Formula/swai.rb"
+          brew install --build-from-source --verbose local/swai/swai
+          brew test --verbose local/swai/swai
+          swai --version
+          swai-store --version
+          brew uninstall local/swai/swai

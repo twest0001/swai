@@ -53,5 +53,20 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("Full history", out.stdout)
 
 
+class WorkflowTagTests(unittest.TestCase):
+    def test_moving_major_tags_do_not_start_a_release(self):
+        import re
+        text = (Path(__file__).parent/".github/workflows/release.yml").read_text()
+        patterns = re.search(r"^\s+tags: \[(.*)\]$", text, re.MULTILINE)[1].replace("'", "").split(", ")
+
+        def matches(tag):   # GitHub filter patterns: "+" repeats the item before it, "." is a dot
+            return any(re.fullmatch(p.replace(".", r"\.").replace("+", "+"), tag) for p in patterns)
+
+        for tag in ("v0.1.0", "v12.3.45", "v0.1.0-rc.1"):
+            self.assertTrue(matches(tag), tag)
+        for tag in ("v0", "v1", "v0.1", "v0-beta", "vnext", "v0.1.0-rc"):
+            self.assertFalse(matches(tag), tag)
+
+
 if __name__ == "__main__":
     unittest.main()
