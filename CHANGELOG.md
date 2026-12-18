@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.7
+
+- main: keep the restore/adopt dispatch line the public export rewrites
+- README: warm start range matches the measurements
+- warm: accept a few generated imports, record real-project measurements, run tests in CI
+- Add a measured 124-workspace storage result with its method and footnote to the README
+- warm: find open editors started through a symlinked project path
+- warm: clone serially with raw descriptors, verify by shared extents, opt-in --measure
+- Warn on overlapping line ranges by default and move storage into swai-store, with the old command names still working
+- Publish early-warning measurements on three public repositories and rerun instructions
+
 ## 0.1.6
 
 - Add anonymized large-project measurements to the public report and README

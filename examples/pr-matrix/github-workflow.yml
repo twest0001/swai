@@ -1,0 +1,25 @@
+# Save as .github/workflows/swai-pr-matrix.yml
+name: PR conflict matrix
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  push:
+    branches: [main]          # main moved: refresh every conflicting PR
+  schedule:
+    - cron: '23 * * * *'      # hourly safety net
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: swai-pr-matrix-${{ github.event.pull_request.number || 'all' }}
+  cancel-in-progress: true
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: twest0001/swai@v0
+        with:
+          labels: agent
+          authors: 'app/*,*[bot],claude-*,codex-*'

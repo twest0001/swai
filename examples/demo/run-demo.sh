@@ -45,7 +45,7 @@ sharing="skipped on $fs"
 if [[ $(uname) == Darwin ]]; then
     # APFS clones into a fresh checkout after a verified backup.
     echo "Filesystem free before: $(free_space)"
-    "$swai" -C main clone cloned --apply | tee storage.log
+    "$swai" store -C main clone cloned --apply | tee storage.log
     echo "Filesystem free after:  $(free_space)"
     if grep -Fq 'Cloned and verified 50 file(s)' storage.log; then
         sharing="cloned on APFS"
@@ -57,11 +57,11 @@ elif [[ $(uname -m) == x86_64 && $fs =~ ^(xfs|btrfs)$ ]] &&
     rm probe
     echo "Filesystem free before: $(free_space)"
     # dedupe --apply verifies a backup of each checkout before sharing.
-    "$swai" -C main dedupe A B C --apply | tee storage.log
+    "$swai" store -C main dedupe A B C --apply | tee storage.log
     echo "Backup allocation (KiB): $(du -sk backups | cut -f1)"
     echo "Filesystem free after:  $(free_space)"
     grep -Fq '157286400 kernel-matched bytes' storage.log
-    "$swai" -C main dedupe A B C --apply | tee second.log
+    "$swai" store -C main dedupe A B C --apply | tee second.log
     grep -Eq '(^| )0 kernel-matched bytes' second.log
     sharing="shared on $fs"
 else
@@ -74,9 +74,9 @@ echo 'def label(text):
     return text.upper()' > B/todo.py
 echo 'Run python3 app.py to print a task.' >> C/README.md
 
-archive=$("$swai" -C B backup)
+archive=$("$swai" store -C B backup)
 git -C B restore todo.py
-"$swai" restore "$archive" recovered --apply
+"$swai" store restore "$archive" recovered --apply
 grep -Fq 'return text.upper()' recovered/todo.py
 cp recovered/todo.py B/todo.py
 echo "B recovered: $(tail -1 B/todo.py)"

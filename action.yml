@@ -1,0 +1,108 @@
+name: 'swai PR conflict matrix'
+description: 'Preview each open pull request against main and every other open PR. Posts one conflict matrix and a merge order.'
+author: 'swai'
+branding:
+  icon: 'git-merge'
+  color: 'orange'
+
+inputs:
+  github-token:
+    description: 'Token that reads pull requests, fetches the repository and writes comments. The default needs permissions contents read and pull-requests write.'
+    required: false
+    default: ${{ github.token }}
+  base:
+    description: 'Base branch to preview against. Pull requests that target other branches are ignored. Default: the repository default branch.'
+    required: false
+    default: ''
+  labels:
+    description: 'Focus on pull requests with any of these labels (comma separated, * allowed). Empty means every pull request is in focus.'
+    required: false
+    default: ''
+  authors:
+    description: 'Focus on pull requests opened by any of these accounts (comma separated, * allowed, for example "app/*,*[bot],claude-*"). Combined with labels as OR.'
+    required: false
+    default: ''
+  exclude-labels:
+    description: 'Ignore pull requests that have any of these labels.'
+    required: false
+    default: ''
+  exclude-authors:
+    description: 'Ignore pull requests opened by any of these accounts.'
+    required: false
+    default: ''
+  include-drafts:
+    description: 'Include draft pull requests (true or false). Agents often open drafts.'
+    required: false
+    default: 'true'
+  max-prs:
+    description: 'Most pull requests to compare. Focus pull requests come first, newest first.'
+    required: false
+    default: '40'
+  comment-on:
+    description: 'Where to comment. auto: the triggering pull request, or every conflicting focus pull request when the run has none. Also triggering, conflicting, issue or none.'
+    required: false
+    default: 'auto'
+  comment-when:
+    description: 'conflicts: create a comment only when the pull request conflicts, and keep refreshing an existing one. always: comment on every pull request.'
+    required: false
+    default: 'conflicts'
+  tracking-issue:
+    description: 'Issue number that holds the single matrix when comment-on is issue.'
+    required: false
+    default: ''
+  fail-on-conflict:
+    description: 'Fail the job when the triggering pull request (or any focus pull request outside a pull request event) conflicts.'
+    required: false
+    default: 'false'
+  json-path:
+    description: 'Where to write the full result as JSON.'
+    required: false
+    default: ${{ runner.temp }}/swai-pr-matrix.json
+
+outputs:
+  conflicts:
+    description: 'Number of conflicts found: conflicting pull request pairs plus pull requests that conflict with the base branch.'
+    value: ${{ steps.matrix.outputs.conflicts }}
+  order:
+    description: 'Suggested merge order as a comma separated list of pull request numbers.'
+    value: ${{ steps.matrix.outputs.order }}
+  json-path:
+    description: 'Path of the JSON result on the runner.'
+    value: ${{ steps.matrix.outputs.json-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Preview open pull requests
+      id: matrix
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        SWAI_BASE: ${{ inputs.base }}
+        SWAI_LABELS: ${{ inputs.labels }}
+        SWAI_AUTHORS: ${{ inputs.authors }}
+        SWAI_EXCLUDE_LABELS: ${{ inputs.exclude-labels }}
+        SWAI_EXCLUDE_AUTHORS: ${{ inputs.exclude-authors }}
+        SWAI_DRAFTS: ${{ inputs.include-drafts }}
+        SWAI_MAX: ${{ inputs.max-prs }}
+        SWAI_COMMENT_ON: ${{ inputs.comment-on }}
+        SWAI_COMMENT_WHEN: ${{ inputs.comment-when }}
+        SWAI_ISSUE: ${{ inputs.tracking-issue }}
+        SWAI_FAIL: ${{ inputs.fail-on-conflict }}
+        SWAI_JSON: ${{ inputs.json-path }}
+        SWAI_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -eu
+        args=(--provider github --comment-on "$SWAI_COMMENT_ON" --comment-when "$SWAI_COMMENT_WHEN"
+              --include-drafts "$SWAI_DRAFTS" --max-prs "$SWAI_MAX" --json "$SWAI_JSON")
+        [ -z "$SWAI_BASE" ] || args+=(--base "$SWAI_BASE")
+        [ -z "$SWAI_LABELS" ] || args+=(--labels "$SWAI_LABELS")
+        [ -z "$SWAI_AUTHORS" ] || args+=(--authors "$SWAI_AUTHORS")
+        [ -z "$SWAI_EXCLUDE_LABELS" ] || args+=(--exclude-labels "$SWAI_EXCLUDE_LABELS")
+        [ -z "$SWAI_EXCLUDE_AUTHORS" ] || args+=(--exclude-authors "$SWAI_EXCLUDE_AUTHORS")
+        [ -z "$SWAI_ISSUE" ] || args+=(--tracking-issue "$SWAI_ISSUE")
+        [ "$SWAI_FAIL" != "true" ] || args+=(--check)
+        # Use the checkout when there is one, so its objects are not downloaded again.
+        if git -C "$PWD" rev-parse --git-dir >/dev/null 2>&1; then args+=(--repo "$PWD"); fi
+        python="$(command -v python3 || command -v python)"
+        "$python" "$SWAI_ACTION_PATH/ci/swai_prs.py" "${args[@]}"

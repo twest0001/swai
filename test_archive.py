@@ -254,7 +254,7 @@ class PortableTests(unittest.TestCase):
         (clone/"edit").write_text("private")
         saved = archive["portable_backup"](clone)
         clone.rename(self.root/"moved")
-        cli = Path(__file__).with_name("swai").resolve()
+        cli = Path(__file__).with_name("swai-store").resolve()
         subprocess.check_output([cli, "restore", saved, self.dest, "--apply", "--fetch-base"])
         self.assertEqual((self.dest/"edit").read_text(), "private")
         self.assertFalse((self.dest/".git/objects/info/alternates").exists())
@@ -337,7 +337,7 @@ class PortableTests(unittest.TestCase):
             with tarfile.open(path, "w") as tar:
                 tar.addfile(header, io.BytesIO(raw))
             saved = path.rename(self.root/(archive["digest"](path)+".tar"))
-            cli = Path(__file__).with_name("swai").resolve()
+            cli = Path(__file__).with_name("swai-store").resolve()
             thread = threading.Thread(target=listener.serve_forever, args=(0.02,))
             thread.start()
             try:

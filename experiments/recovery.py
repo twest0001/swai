@@ -28,7 +28,7 @@ def interrupt(roots, xfs):
         os.kill(pid, signal.SIGKILL)
 
     namespace["share"] = first_range
-    sys.argv = [str(CLI), "-C", str(roots[0]), "dedupe", str(roots[1]), "--apply"]
+    sys.argv = [str(CLI), "store", "-C", str(roots[0]), "dedupe", str(roots[1]), "--apply"]
     api["main"]()
 
 
@@ -58,7 +58,7 @@ def check(folder, xfs):
     assert len(archives) == 2
     for root, backup in zip(roots, archives):
         dest = folder/("recovered-"+root.name)
-        subprocess.run([CLI, "restore", backup, dest, "--apply"], check=True, env=env)
+        subprocess.run([CLI, "store", "restore", backup, dest, "--apply"], check=True, env=env)
         for name in ("first", "second", "edit", "untracked"):
             assert (dest/name).read_bytes() == (root/name).read_bytes()
         assert (dest/"edit").read_text() == root.name

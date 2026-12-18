@@ -36,11 +36,11 @@ main        clean, checks passed
 
 Set `TMPDIR` to a writable directory on reflink-enabled XFS or Btrfs on
 x86-64 Linux to try storage sharing. The demo probes reflinks first.
-`swai dedupe --apply` backs up each checkout before sharing identical
+`swai store dedupe --apply` backs up each checkout before sharing identical
 extents. The before and after readings show filesystem-wide free space,
 including backup costs and concurrent writes.
 
-On macOS the demo uses `swai clone --apply` to back up main and clone its
+On macOS the demo uses `swai store clone --apply` to back up main and clone its
 50 assets into a fresh checkout. The APFS run adds a checkout, so free
 space may decrease even when all clones succeed.
 

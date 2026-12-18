@@ -76,8 +76,8 @@ def pair(*args):
     assert all(job.returncode == 0 for job in jobs) and results[0] == results[1]
     return results[0]
 pair("overlap", "--precise")
-saved = pair("backup")
-check("restore", saved, base/"restored", "--apply")
+saved = pair("store", "backup")
+check("store", "restore", saved, base/"restored", "--apply")
 assert (base/"restored"/path.name).read_text() == "local"
 print("PASS concurrent previews and backups, spaces and non-ASCII")
 modes = {p:p.stat().st_mode for p in (root, *root.rglob("*"))}
@@ -85,7 +85,7 @@ try:
     for p, mode in modes.items():
         p.chmod(mode & ~0o222)
     check("overlap", "--precise")
-    check("backup")
+    check("store", "backup")
 finally:
     for p, mode in modes.items():
         p.chmod(mode)
@@ -95,7 +95,7 @@ with (root/"big").open("wb") as stream:
 for sig in (signal.SIGINT, signal.SIGTERM):
     before = set(vault.iterdir())
     # A backgrounded launcher can leave SIGINT ignored, which hides the interruption.
-    proc = sp.Popen([cli, "backup"], cwd=root, stdout=sp.PIPE, stderr=sp.PIPE,
+    proc = sp.Popen([cli, "store", "backup"], cwd=root, stdout=sp.PIPE, stderr=sp.PIPE,
                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     deadline = time.monotonic()+60
     while proc.poll() is None and time.monotonic() < deadline:
@@ -114,7 +114,7 @@ PY
 "$py" -m pip install --no-deps --target "$scratch/installed" dist/swai_worktree-*.whl
 export PYTHONPATH="$scratch/installed"
 for tool in "$scratch/installed/bin/swai" "$repo/dist/swai.pyz" "$repo/dist/swai-linux-x86_64"; do
-    "$tool" --version | grep -Fx 'swai 0.1.6'
+    "$tool" --version | grep -Fx 'swai 0.1.7'
     SWAI_BIN="$tool" examples/demo/run-demo.sh | grep -Fx 'main        clean, checks passed'
     unset PYTHONPATH
     echo "PASS $(basename "$tool")"

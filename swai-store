@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""swai-store: verified backups, restore, copy-on-write clones and dedupe for Git checkouts.
+
+The storage add-on for swai. It runs the same code as the deprecated 'swai backup',
+'swai restore', 'swai clone' and 'swai dedupe', with its own help and defaults.
+"""
+import runpy
+from pathlib import Path
+
+
+def load():
+    """The swai module when installed, otherwise the swai script beside this file."""
+    try:
+        import swai_cli
+        return vars(swai_cli)
+    except ImportError:
+        return runpy.run_path(str(Path(__file__).resolve().with_name("swai")))
+
+
+def entry():
+    load()["cli"](store=True)
+
+
+if __name__ == "__main__":
+    entry()

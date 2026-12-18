@@ -1,0 +1,52 @@
+# GitLab CI template: preview every open merge request against the target
+# branch and each other, and keep one conflict-matrix note on each merge request.
+#
+#   include:
+#     - remote: 'https://raw.githubusercontent.com/twest0001/swai/v0/ci/gitlab-swai-prs.yml'
+#
+# Set a masked CI/CD variable GITLAB_TOKEN: a project access token with the
+# api scope and the Reporter role or higher. The job token cannot write notes.
+# The job image must provide Git 2.38 or newer. Override `image` in your own job
+# definition (swai-mr-matrix:) if your runners need a different one.
+#
+# Optional variables: SWAI_LABELS, SWAI_AUTHORS, SWAI_EXCLUDE_LABELS, SWAI_EXCLUDE_AUTHORS,
+# SWAI_BASE, SWAI_MAX_PRS, SWAI_COMMENT_ON, SWAI_COMMENT_WHEN, SWAI_FAIL_ON_CONFLICT.
+
+swai-mr-matrix:
+  variables:
+    SWAI_PRS_URL: "https://raw.githubusercontent.com/twest0001/swai/v0/ci/swai_prs.py"
+    GIT_DEPTH: "0"
+  image:
+    name: alpine/git:2.47.2
+    entrypoint: [""]
+  stage: test
+  interruptible: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - command -v python3 >/dev/null || apk add --no-cache python3 >/dev/null
+    - |
+      if [ ! -f "${SWAI_PRS_LOCAL:-ci/swai_prs.py}" ]; then
+        wget -q -O /tmp/swai_prs.py "$SWAI_PRS_URL"
+        SWAI_PRS_LOCAL=/tmp/swai_prs.py
+      fi
+  script:
+    - |
+      set -eu
+      args="--provider gitlab --repo $CI_PROJECT_DIR --json swai-mr-matrix.json"
+      [ -z "${SWAI_BASE:-}" ] || args="$args --base $SWAI_BASE"
+      [ -z "${SWAI_MAX_PRS:-}" ] || args="$args --max-prs $SWAI_MAX_PRS"
+      [ -z "${SWAI_COMMENT_ON:-}" ] || args="$args --comment-on $SWAI_COMMENT_ON"
+      [ -z "${SWAI_COMMENT_WHEN:-}" ] || args="$args --comment-when $SWAI_COMMENT_WHEN"
+      [ "${SWAI_FAIL_ON_CONFLICT:-false}" != "true" ] || args="$args --check"
+      python3 "${SWAI_PRS_LOCAL:-ci/swai_prs.py}" $args \
+        ${SWAI_LABELS:+--labels "$SWAI_LABELS"} ${SWAI_AUTHORS:+--authors "$SWAI_AUTHORS"} \
+        ${SWAI_EXCLUDE_LABELS:+--exclude-labels "$SWAI_EXCLUDE_LABELS"} \
+        ${SWAI_EXCLUDE_AUTHORS:+--exclude-authors "$SWAI_EXCLUDE_AUTHORS"}
+  artifacts:
+    when: always
+    paths:
+      - swai-mr-matrix.json
+    expire_in: 1 week

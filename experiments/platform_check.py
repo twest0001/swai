@@ -36,8 +36,8 @@ with tempfile.TemporaryDirectory(dir=args.directory) as name:
     run("git", "add", ".")
     run("git", "-c", "user.name=test", "-c", "user.email=test.invalid", "commit", "-qm", "base")
     (src/"new file").write_text("private change")
-    assert "Dry run" in swai("clone", dst) and not dst.exists()
-    output = swai("clone", dst, "--apply")
+    assert "Dry run" in swai("store", "clone", dst) and not dst.exists()
+    output = swai("store", "clone", dst, "--apply")
     if args.require_sharing:
         assert "Cloned and verified 1 file" in output, output
     other = dst/file.name
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(dir=args.directory) as name:
     assert other.read_bytes()[0] != original[0]
     archive, = (base/"backup").glob("*.tar")
     restored = base/"restored"
-    swai("restore", archive, restored, "--apply")
+    swai("store", "restore", archive, restored, "--apply")
     assert (restored/file.name).read_bytes() == original
     assert (restored/"new file").read_text() == "private change"
     assert "0 conflicting" in swai("overlap", "--precise", "--target", "main")

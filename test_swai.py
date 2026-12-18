@@ -11,6 +11,7 @@ import struct
 import sys
 
 CLI = Path(__file__).with_name("swai").resolve()
+STORE = CLI.with_name("swai-store")
 swai = runpy.run_path(str(CLI))
 
 
@@ -55,10 +56,14 @@ class Tests(unittest.TestCase):
     def cli(self, *args, **kw):
         return command(CLI, "-C", self.one, *args, **kw)
 
+    def store(self, *args, **kw):
+        return command(STORE, "-C", self.one, *args, **kw)
+
     def test_every_command_and_option_has_help(self):
         parser = swai["build_parser"]()
         top = next(a for a in parser._actions if isinstance(a, swai["argparse"]._SubParsersAction))
-        self.assertEqual({a.dest for a in top._choices_actions}, set(top.choices))
+        moved = {"backup", "restore", "clone", "dedupe"}   # hidden aliases of swai-store
+        self.assertEqual({a.dest for a in top._choices_actions}, set(top.choices)-moved)
         for action in parser._actions:
             if action is not top:
                 self.assertTrue(action.help, action.option_strings)
@@ -84,7 +89,7 @@ class Tests(unittest.TestCase):
     def test_plain_warning(self):
         self.git("init", "-q", "nested")
         with patch.dict(os.environ, SWAI_BACKUP_DIR=str(self.two/"vault"), SWAI_RCLONE_REMOTE=""):
-            result = subprocess.run([CLI, "-C", self.one, "backup"], capture_output=True, text=True)
+            result = subprocess.run([STORE, "-C", self.one, "backup"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr.splitlines(), ["swai: warning: skipping nested Git repository 'nested'"])
 
@@ -155,12 +160,18 @@ class Tests(unittest.TestCase):
     def test_planned_preview(self):
         (self.two/"a b").write_text("incoming")
         command("git", "-C", self.two, "commit", "-qam", "incoming")
-        out = self.cli("overlap", "--peer", "--precise", "--target", "peer", "--", "a b")
+        out = self.cli("overlap", "--peer", "--precise", "--target", "peer", "--", "a b:1-1")
         self.assertIn("1 overlap", out)
         self.assertIn("0 conflicting", out)
         row = json.loads(swai["log_path"]().read_text().splitlines()[-1])
         self.assertEqual(row["paths"], [])
         self.assertEqual(row["advisory"], ["a b"])
+        # A planned file with no lines is a note by default and a match by path.
+        out = self.cli("overlap", "--peer", "--precise", "--target", "peer", "--", "a b")
+        self.assertIn("0 overlap", out)
+        self.assertIn("path-only note", out)
+        self.assertIn("1 overlap", self.cli("overlap", "--by-path", "--peer", "--precise",
+                                            "--target", "peer", "--", "a b"))
 
     def test_precise(self):
         (self.two/"a b").write_text("incoming\n")
@@ -203,13 +214,161 @@ class Tests(unittest.TestCase):
         self.assertIn("0 intersecting hunk pair", self.cli("before-write", "a b", "--lines", "3-4"))
         self.cli("before-write", "../outside", code=1)
 
+    def code(self, *edits):
+        """Commit a 60-line file in both checkouts, then edit it in each as given."""
+        (self.one/"code").write_text("".join(f"line {n}\n" for n in range(1, 61)))
+        self.git("add", "code")
+        self.git("commit", "-qm", "code")
+        command("git", "-C", self.two, "merge", "-q", "--ff-only", "main")
+        for root, number, text in edits:
+            lines = (root/"code").read_text().splitlines(True)
+            lines[number-1] = text+"\n"
+            (root/"code").write_text("".join(lines))
+
+    def test_distant_edits_are_not_overlaps(self):
+        self.code((self.one, 2, "mine"), (self.two, 50, "theirs"))
+        out = self.cli("overlap", "--peer", self.two, "--check")
+        self.assertIn("0 overlap", out)
+        out = self.cli("overlap", "--peer", self.two, "--by-path", "--check", code=2)
+        self.assertIn("1 overlap", out)
+        self.assertIn("0 intersecting hunk pair", self.cli("before-write", "code", "--check"))
+        self.assertIn("1 peer path match", self.cli("before-write", "code", "--by-path", code=0))
+        self.cli("before-write", "code", "--by-path", "--check", code=2)
+
+    def test_touching_and_overlapping_edits_are_overlaps(self):
+        self.code((self.one, 2, "mine"), (self.two, 3, "theirs"))
+        out = self.cli("overlap", "--peer", self.two, "--check", code=2)
+        self.assertIn("yours lines 2-2; theirs lines 3-3", out)
+        (self.two/"code").write_text((self.two/"code").read_text().replace("theirs", "line 3"))
+        self.assertIn("0 overlap", self.cli("overlap", "--peer", self.two, "--check"))
+        data = json.loads(self.cli("overlap", "--peer", self.two, "--json"))
+        self.assertEqual((data["paths"], data["scan"]), ([], "hunks"))
+
+    def functions(self, mine, theirs):
+        """Commit a Python file of three functions, then edit one line in each checkout."""
+        body = "".join(f"def f{n}():\n    a = {n}\n    b = {n}\n    return a + b\n\n" for n in (1, 2, 3))
+        (self.one/"m.py").write_text(body)
+        self.git("add", "m.py")
+        self.git("commit", "-qm", "m")
+        command("git", "-C", self.two, "merge", "-q", "--ff-only", "main")
+        for root, line in ((self.one, mine), (self.two, theirs)):
+            lines = (root/"m.py").read_text().splitlines(True)
+            lines[line-1] = f"    # {root.name}\n"
+            (root/"m.py").write_text("".join(lines))
+
+    @unittest.skipUnless(swai["symbol_parser"](".py"), "tree-sitter with the Python grammar is not installed")
+    def test_symbols(self):
+        self.functions(2, 4)             # two lines of f1, one clean line apart
+        self.assertIn("0 overlap", self.cli("overlap", "--peer", self.two, "--check"))
+        out = self.cli("overlap", "--peer", self.two, "--symbols", "--check", code=2)
+        self.assertIn("in function f1", out)
+        self.assertEqual(json.loads(self.cli("overlap", "--peer", self.two, "--symbols", "--json"))["scan"],
+                         "symbols")
+        self.assertIn("1 intersecting", self.cli("before-write", "m.py", "--symbols"))
+        self.assertIn("0 intersecting", self.cli("before-write", "m.py"))
+
+    @unittest.skipUnless(swai["symbol_parser"](".py"), "tree-sitter with the Python grammar is not installed")
+    def test_symbols_in_different_functions(self):
+        self.functions(2, 9)             # f1 against f2
+        self.assertIn("0 overlap", self.cli("overlap", "--peer", self.two, "--symbols", "--check"))
+
+    def test_symbols_without_tree_sitter(self):
+        args = type("Args", (), {"symbols": True})()
+        with patch("importlib.util.find_spec", return_value=None):
+            self.assertFalse(swai["wants_symbols"](args))
+        spans = [(1, 3, b"x")]
+        self.assertEqual(swai["widen"](spans, []), spans)
+        self.assertEqual(swai["widen"]([(2, 3, b"x"), (7, 7, b"y")], [(1, 4, "function f"), (10, 12, "function g")]),
+                         [(0, 4, None, "function f"), (7, 7, b"y")])
+
+    def test_identical_changes_are_not_overlaps(self):
+        self.code((self.one, 5, "same"), (self.two, 5, "same"))
+        for root in (self.one, self.two):
+            (root/"added").write_text("identical")
+        self.assertIn("0 overlap", self.cli("overlap", "--peer", self.two, "--check"))
+        self.assertIn("2 overlap", self.cli("overlap", "--peer", self.two, "--by-path"))
+        (self.two/"code").write_text((self.two/"code").read_text().replace("same", "other"))
+        self.assertIn("1 overlap", self.cli("overlap", "--peer", self.two, "--check", code=2))
+
+    def test_committed_peer_hunks(self):
+        self.code((self.one, 2, "mine"))
+        lines = (self.two/"code").read_text().splitlines(True)
+        lines[49] = "theirs\n"
+        (self.two/"code").write_text("".join(lines))
+        command("git", "-C", self.two, "commit", "-qam", "far")
+        self.assertIn("0 overlap", self.cli("overlap", "--target", "peer", "--check"))
+        self.assertIn("1 overlap", self.cli("overlap", "--target", "peer", "--by-path"))
+        lines[1] = "theirs\n"
+        (self.two/"code").write_text("".join(lines))
+        command("git", "-C", self.two, "commit", "-qam", "near")
+        out = self.cli("overlap", "--target", "peer", "--check", code=2)
+        self.assertIn("recent commits on peer", out)
+
+    def test_planned_lines(self):
+        self.code((self.two, 10, "theirs"))
+        self.assertIn("1 overlap", self.cli("overlap", "--peer", self.two, "--", "code:9-11"))
+        self.assertIn("0 overlap", self.cli("overlap", "--peer", self.two, "--", "code:30-31"))
+        out = self.cli("overlap", "--peer", self.two, "--", "code")
+        self.assertIn("note: your lines are unknown, theirs lines 10-10", out)
+        self.cli("overlap", "--peer", self.two, "--check", "--", "code")
+        self.assertIn("1 intersecting", self.cli("before-write", "code", "--lines", "10-12"))
+
+    def test_spans(self):
+        pairs, spans = swai["span_pairs"], swai["line_span"]
+        self.assertEqual(spans(3, 3), (2, 5))
+        self.assertEqual(spans(5, 0), (5, 5))
+        self.assertEqual(pairs([(2, 5)], [(5, 7)]), 1)   # adjacent lines touch
+        self.assertEqual(pairs([(2, 5)], [(6, 7)]), 0)   # one clean line between
+        self.assertEqual(pairs([(5, 5)], [(2, 5)]), 1)   # insertion after a changed block
+        self.assertEqual(pairs([(2, 3), (10, 12)], [(1, 2), (11, 11), (30, 31)]), 2)
+        self.assertEqual(pairs(None, [(1, 2)]), 1)
+        self.assertEqual(pairs(None, []), 0)
+        self.assertEqual(pairs(None, None), 1)
+        self.assertEqual(pairs([], None), 0)
+        self.assertEqual(swai["parse_planned"](["a:2-4", "b", "c:9-3"]),
+                         {b"a": (1, 4), b"b": None, b"c:9-3": None})
+
+    def test_spans_against_merge_tree(self):
+        import random
+        rng = random.Random(3)
+        original = [f"line {n}\n" for n in range(1, 25)]
+        (self.one/"f").write_text("".join(original))
+        self.git("add", "f")
+        self.git("commit", "-qm", "f")
+        origin = self.git("rev-parse", "HEAD").strip()
+        agree = 0
+        for trial in range(80):
+            tips = []
+            for name in ("left", "right"):
+                lines = list(original)
+                at, count = rng.randrange(len(lines)), rng.randint(1, 3)
+                kind = rng.choice(("change", "insert", "delete"))
+                if kind == "change":
+                    lines[at:at+count] = [f"{name} {trial}\n"]*count
+                elif kind == "insert":
+                    lines[at:at] = [f"{name} {trial}\n"]*count
+                else:
+                    del lines[at:at+count]
+                command("git", "-C", self.one, "checkout", "-q", "--detach", origin)
+                (self.one/"f").write_text("".join(lines))
+                self.git("commit", "-qam", name)
+                tips.append(self.git("rev-parse", "HEAD").strip())
+            merge = subprocess.run(["git", "-C", self.one, "merge-tree", "--write-tree", *tips],
+                                   capture_output=True)
+            sides = [swai["diff_spans"](self.one, origin, tip, "f") for tip in tips]
+            agree += (merge.returncode == 1) == bool(swai["span_pairs"](*sides))
+        self.assertEqual(agree, 80)
+
     def test_planned_path(self):
         (self.two/"[literal]").touch()
         (self.two/"l").touch()
-        out = self.cli("overlap", "--peer", "--", "[literal]")
+        out = self.cli("overlap", "--by-path", "--peer", "--", "[literal]")
         self.assertIn("'two'  '[literal]'", out)
         self.assertIn("1 overlap", out)
-        self.assertIn("0 overlap", self.cli("overlap", "--", "[literal]"))
+        self.assertIn("0 overlap", self.cli("overlap", "--by-path", "--", "[literal]"))
+        out = self.cli("overlap", "--peer", "--", "[literal]")
+        self.assertIn("0 overlap", out)
+        self.assertIn("1 path-only note", out)
 
     def test_picked_commits_skip_unselected_conflicting_ancestor(self):
         for root in (self.one, self.two):
@@ -260,7 +419,7 @@ class Tests(unittest.TestCase):
         for root in (self.one, self.two):
             (root/"a b").write_text(root.name)
             (root/"added").write_text("identical")
-        command(CLI, "-C", self.two, "overlap", "--peer", "--check", code=2)
+        command(CLI, "-C", self.two, "overlap", "--peer", "--by-path", "--check", code=2)
         log = swai["log_path"]()
         row = json.loads(log.read_text())
         self.assertEqual(row["branch"], "peer")
@@ -339,6 +498,30 @@ class Tests(unittest.TestCase):
         self.cli("overlap", "--semantic", sys.executable, "-c",
                  "import sys; assert len(sys.argv)==1", "--check")
 
+    def test_store_commands_moved(self):
+        """swai-store owns the storage commands; the old names still run with a note."""
+        # The export bumps the version, so read it from the tool rather than pinning it.
+        version = command(CLI, "--version").split()[-1]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertIn(f"swai-store {version}", command(STORE, "--version"))
+        self.assertIn(f"swai-store {version}", command(CLI, "store", "--version"))
+        self.assertNotIn("backup", command(CLI, "--help").split("commands:")[1].split("examples:")[0])
+        self.assertIn("backup", command(STORE, "--help"))
+        self.assertNotIn("overlap", command(STORE, "--help").split("commands:")[1].split("examples:")[0])
+        env = dict(os.environ, SWAI_BACKUP_DIR=str(self.two/"vault"), SWAI_RCLONE_REMOTE="")
+        def run(tool, **extra):
+            return subprocess.run([tool, "-C", self.one, "backup"], capture_output=True, text=True,
+                                  env=dict(env, **extra))
+        old = run(CLI)
+        self.assertEqual(old.returncode, 0, old.stderr)
+        self.assertIn("deprecated", old.stderr)
+        self.assertIn("swai-store backup", old.stderr)
+        quiet = run(CLI, SWAI_NO_DEPRECATION_NOTE="1")
+        self.assertEqual((quiet.returncode, quiet.stderr), (0, ""))
+        new = run(STORE)
+        self.assertEqual((new.returncode, new.stderr), (0, ""))
+        self.assertIn("backup", command(CLI, "store", "--help"))
+
     def test_missing_helper(self):
         script = self.one/CLI.name
         shutil.copy2(CLI, script)
@@ -378,12 +561,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(config, (self.one/".git/config").read_bytes())
 
     def test_dedupe(self):
-        self.assertIn("80000 bytes", self.cli("dedupe", self.two))
+        self.assertIn("80000 bytes", self.store("dedupe", self.two))
         if swai["fs"](self.one) == "ext4":
-            self.cli("dedupe", self.two, "--apply", code=1)
+            self.store("dedupe", self.two, "--apply", code=1)
         self.assertFalse(os.path.samefile(self.one/"a b", self.two/"a b"))
         (self.two/"a b").write_text("changed")
-        self.assertIn("0 candidates", self.cli("dedupe", self.two))
+        self.assertIn("0 candidates", self.store("dedupe", self.two))
         self.assertEqual((self.one/"a b").stat().st_size, 80000)
 
     def test_portable(self):
@@ -394,16 +577,16 @@ class Tests(unittest.TestCase):
         (self.one/"a b").write_text("uncommitted")
         (self.one/"untracked").write_text("extra")
         with patch.dict(os.environ, SWAI_BACKUP_DIR=str(vault), SWAI_RCLONE_REMOTE=""):
-            archive = Path(self.cli("backup").strip())
-        self.assertIn("Dry run", self.cli("restore", archive, dest))
+            archive = Path(self.store("backup").strip())
+        self.assertIn("Dry run", self.store("restore", archive, dest))
         self.assertFalse(dest.exists())
-        self.cli("restore", archive, dest, "--apply")
+        self.store("restore", archive, dest, "--apply")
         self.assertEqual((dest/"a b").read_text(), "uncommitted")
         self.assertEqual(command("git", "-C", dest, "show", ":a b"), "staged")
         self.assertEqual((dest/"untracked").read_text(), "extra")
-        self.cli("restore", archive, dest, "--apply", code=1)
+        self.store("restore", archive, dest, "--apply", code=1)
         archive.write_bytes(b"bad")
-        self.cli("restore", archive, self.two/"corrupt", "--apply", code=1)
+        self.store("restore", archive, self.two/"corrupt", "--apply", code=1)
         self.assertFalse((self.two/"corrupt").exists())
 
     def test_backup_failure_prevents_ioctl(self):

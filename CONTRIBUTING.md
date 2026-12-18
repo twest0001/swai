@@ -7,9 +7,11 @@ Thanks for helping. Please open an issue or discussion before starting a large c
 swai needs Python 3.10 or newer and Git. Run the tests from the repository root:
 
 ```bash
-python3 -m pip install PyYAML
+python3 -m pip install PyYAML tree-sitter tree-sitter-python
 python3 -m unittest -v
 ```
+
+`tree-sitter` is optional. Without it the symbol tests are skipped. `test_preview.py` is the portable file that CI also runs on macOS and Windows, so keep it free of Linux-only assumptions: no reflinks, no `/proc`, and no file names Windows cannot hold. To repeat the early-warning measurements on public repositories run `experiments/public_replay.sh`.
 
 Some replay checks need an XFS or Btrfs volume and skip or report otherwise. Say what you could and could not run in your pull request.
 

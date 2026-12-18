@@ -88,11 +88,19 @@ jobs:
           cmp AGENTS.md ../AGENTS.md
           sha256sum swai-* swai_worktree-*.whl swai.pyz AGENTS.md > SHA256SUMS
           sha256sum -c SHA256SUMS
+          cd ..
+          python3 tools/release_notes.py "$GITHUB_REF_NAME" dist/SHA256SUMS > RELEASE_NOTES.md
+          mv RELEASE_NOTES.md dist/RELEASE_NOTES.md
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
           overwrite_files: false
-          body_path: CHANGELOG.md
+          body_path: dist/RELEASE_NOTES.md
           fail_on_unmatched_files: true
-          files: dist/*
+          files: |
+            dist/swai-*
+            dist/swai_worktree-*.whl
+            dist/swai.pyz
+            dist/AGENTS.md
+            dist/SHA256SUMS

@@ -1,0 +1,7 @@
+# Add to .gitlab-ci.yml. Create a masked CI/CD variable GITLAB_TOKEN first.
+include:
+  - remote: 'https://raw.githubusercontent.com/twest0001/swai/v0/ci/gitlab-swai-prs.yml'
+
+variables:
+  SWAI_LABELS: agent
+  SWAI_AUTHORS: 'project_*_bot*,claude-*,codex-*'
