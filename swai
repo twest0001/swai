@@ -30,9 +30,20 @@ import subprocess
 import sys
 
 
+SITE_CACHE = {}
+
+
 def site():
+    """The site file, read and parsed once per process (again only if the file changes)."""
     path = Path.home()/".config/swai/site.json"
-    return json.loads(path.read_text()) if path.is_file() else {}
+    try:
+        info = path.stat()
+        stamp = (str(path), info.st_mtime_ns, info.st_size)
+    except OSError:
+        stamp = (str(path), None, None)
+    if SITE_CACHE.get("stamp") != stamp:
+        SITE_CACHE.update(stamp=stamp, value=json.loads(path.read_text()) if stamp[1] is not None else {})
+    return SITE_CACHE["value"]
 
 
 def run(*args, **kw):
@@ -394,7 +405,8 @@ def lock_text(lock):
     if lock.get("kind") == "perforce":
         how = "locked" if lock.get("locked") else "opened"
         where = f" on client {lock['client']!r}" if lock.get("client") else ""
-        change = f", change {lock['change']}" if lock.get("change") else ""
+        change = (", in the default changelist" if lock.get("change") == "default" else
+                  f", change {lock['change']}" if lock.get("change") else "")
         action = f" for {lock['action']}" if lock.get("action") else ""
         exclusive = " (exclusive checkout)" if lock.get("exclusive") else ""
         return f"Perforce file {how}{action} by {lock['owner']!r}{where}{change}{exclusive}"
@@ -419,7 +431,8 @@ def lock_counts(locks):
 # Perforce awareness is read-only. When a checkout uses Perforce (p4 settings in the environment, a
 # P4CONFIG file above it, or "perforce": true in site.json), a file that someone else has opened is
 # reported like an LFS lock. swai only runs p4 fstat: it never opens, locks, submits or reverts.
-P4_SECONDS = 10
+P4_SECONDS = 5          # per p4 call; SWAI_P4_TIMEOUT or "perforce_timeout" in site.json changes it
+P4_DOWN_SECONDS = 30    # after an outage or a timeout, do not ask again for this long
 P4_READ_ONLY = frozenset({"fstat"})
 
 
@@ -434,6 +447,12 @@ def perforce_in_use(root):
         return False
     if setting is True or os.environ.get("P4CLIENT") or os.environ.get("P4PORT"):
         return True
+    try:   # "p4 set" keeps its values in ~/.p4enviro on Linux and macOS
+        enviro = Path(os.environ.get("P4ENVIRO") or Path.home()/".p4enviro")
+        if any(line.split("=", 1)[0].strip() in {"P4CLIENT", "P4PORT"} for line in enviro.read_text().splitlines()):
+            return True
+    except (OSError, ValueError):
+        pass
     config = os.environ.get("P4CONFIG")
     if config and not os.path.isabs(config) and "/" not in config:
         return any((folder/config).is_file() for folder in (Path(root).resolve(), *Path(root).resolve().parents))
@@ -445,7 +464,10 @@ def p4_records(text):
     records, row = [], {}
     for line in text.splitlines():
         if line.startswith("... "):
-            key, _, val = line[4:].partition(" ")
+            body = line[4:]
+            while body.startswith("... "):   # a real server nests per-opener fields: "... ... otherOpen0 bob@ws"
+                body = body[4:]
+            key, _, val = body.partition(" ")
             if key == "depotFile" and row:
                 records.append(row)
                 row = {}
@@ -453,6 +475,19 @@ def p4_records(text):
     if row:
         records.append(row)
     return records
+
+
+def perforce_down():
+    key = hashlib.sha1(os.environ.get("P4PORT", "").encode()).hexdigest()[:10]
+    return log_path().parent/f"perforce-down-{key}"
+
+
+def perforce_mark_down(marker):
+    try:
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marker.touch()
+    except OSError:
+        pass
 
 
 def perforce_locks(root, paths):
@@ -472,24 +507,39 @@ def perforce_locks(root, paths):
     paths = sorted({os.fsdecode(p) for p in paths})
     if not program or not paths:
         return ("unavailable" if not program else "ok"), []
-    records, outage = [], False
+    down = perforce_down()
+    if down.is_file() and time.time()-down.stat().st_mtime < P4_DOWN_SECONDS:
+        return "unavailable", []   # the server just failed or was too slow: do not make every edit wait for it again
+    try:
+        seconds = float(os.environ.get("SWAI_P4_TIMEOUT") or site().get("perforce_timeout") or P4_SECONDS)
+    except (TypeError, ValueError):
+        seconds = P4_SECONDS
+    records = []
     for start in range(0, len(paths), 200):   # long argument lists are cut up, each call has its own timeout
-        argv = [program, "-ztag", "fstat", "-Ro", *[str(root/p) for p in paths[start:start+200]]]
+        argv = [program, "-ztag", "fstat", *[str(root/p) for p in paths[start:start+200]]]
         if argv[2] not in P4_READ_ONLY:
             raise ValueError("swai only reads from Perforce")
         try:
             done = subprocess.run(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  timeout=P4_SECONDS, env=clean_env(), stdin=subprocess.DEVNULL)
+                                  timeout=seconds, env=dict(clean_env(), PWD=str(root)), stdin=subprocess.DEVNULL)   # p4 finds P4CONFIG from $PWD
             found = p4_records(done.stdout.decode(errors="replace"))
         except (subprocess.SubprocessError, OSError, ValueError):
+            perforce_mark_down(down)
             return "unavailable", []
         records += found
         if done.returncode and not found:
             text = done.stderr.decode(errors="replace")
-            # Files outside the client view or not in the depot are nobody's: not an outage.
-            if not text or not all(("not in client view" in line or "no such file" in line
-                                    or "not under client" in line) for line in text.splitlines() if line.strip()):
+            # Files outside the client view or not in the depot are nobody's: not an outage. A checkout
+            # outside the client's root cannot be asked about at all, which is "unavailable".
+            if not text or not all(("not in client view" in line or "no such file" in line)
+                                   for line in text.splitlines() if line.strip()):
+                if any(word in text for word in ("Connect to server failed", "TCP connect", "timed out")):
+                    perforce_mark_down(down)
                 return "unavailable", []
+    try:
+        down.unlink()   # the server answered
+    except OSError:
+        pass
     wanted = {str((root/p).resolve()): p for p in paths}
     held = []
     for record in records:
@@ -2986,7 +3036,7 @@ def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai 0.1.19")
+                        version="swai 0.2.0")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")

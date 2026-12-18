@@ -1,0 +1,130 @@
+# Raw output: experiments/public_replay.sh
+#
+# Command:   experiments/public_replay.sh CACHE_DIR 300
+# Run:       2026-12-18, Linux x86-64 (18 cores, busy host), Git 2.43.0, Python 3.12.3, tree-sitter 0.27.0
+#            with tree-sitter-c and tree-sitter-python
+# Revisions: git/git 2b8f67cf0262, python/cpython 2682b9f7545a, emacs-mirror/emacs 18e2853b7df2 (pinned in the script)
+# Total:     see the last line (the whole script, including three clones of about 1 GB)
+# Nothing was edited below; only this header was added. The tables in REPORT.md are these rows.
+#
+Source https://github.com/git/git at 2b8f67cf0262, Git 2.43.0
+300 merges: 61 conflicted, 239 clean.
+
+| Predictor | Stage | Conflicts caught | Clean merges flagged |
+|---|---|---:|---:|
+| path scan, 24 h window | 25% of branch | 1 of 61 | 3 of 239 |
+| path scan, 24 h window | 50% of branch | 3 of 61 | 2 of 239 |
+| path scan, 24 h window | 75% of branch | 3 of 61 | 8 of 239 |
+| path scan, 24 h window | any in-progress | 4 of 61 | 8 of 239 |
+| path scan, 24 h window | final parents | 32 of 61 | 76 of 239 |
+| path scan, whole branch | 25% of branch | 39 of 61 | 112 of 239 |
+| path scan, whole branch | 50% of branch | 43 of 61 | 131 of 239 |
+| path scan, whole branch | 75% of branch | 45 of 61 | 139 of 239 |
+| path scan, whole branch | any in-progress | 45 of 61 | 139 of 239 |
+| path scan, whole branch | final parents | 61 of 61 | 195 of 239 |
+| hunk overlap, 24 h window | 25% of branch | 1 of 61 | 2 of 239 |
+| hunk overlap, 24 h window | 50% of branch | 0 of 61 | 1 of 239 |
+| hunk overlap, 24 h window | 75% of branch | 0 of 61 | 1 of 239 |
+| hunk overlap, 24 h window | any in-progress | 1 of 61 | 3 of 239 |
+| hunk overlap, 24 h window | final parents | 25 of 61 | 20 of 239 |
+| hunk overlap, whole branch | 25% of branch | 18 of 61 | 21 of 239 |
+| hunk overlap, whole branch | 50% of branch | 27 of 61 | 25 of 239 |
+| hunk overlap, whole branch | 75% of branch | 32 of 61 | 30 of 239 |
+| hunk overlap, whole branch | any in-progress | 32 of 61 | 31 of 239 |
+| hunk overlap, whole branch | final parents | 60 of 61 | 53 of 239 |
+| symbol overlap, 24 h window | 25% of branch | 1 of 61 | 2 of 239 |
+| symbol overlap, 24 h window | 50% of branch | 0 of 61 | 1 of 239 |
+| symbol overlap, 24 h window | 75% of branch | 0 of 61 | 1 of 239 |
+| symbol overlap, 24 h window | any in-progress | 1 of 61 | 3 of 239 |
+| symbol overlap, 24 h window | final parents | 26 of 61 | 33 of 239 |
+| symbol overlap, whole branch | 25% of branch | 19 of 61 | 36 of 239 |
+| symbol overlap, whole branch | 50% of branch | 33 of 61 | 48 of 239 |
+| symbol overlap, whole branch | 75% of branch | 36 of 61 | 55 of 239 |
+| symbol overlap, whole branch | any in-progress | 36 of 61 | 56 of 239 |
+| symbol overlap, whole branch | final parents | 60 of 61 | 100 of 239 |
+| merge preview | 25% of branch | 9 of 61 | 0 of 239 |
+| merge preview | 50% of branch | 16 of 61 | 0 of 239 |
+| merge preview | 75% of branch | 23 of 61 | 0 of 239 |
+| merge preview | any in-progress | 23 of 61 | 0 of 239 |
+| merge preview | final parents | 61 of 61 | 0 of 239 |
+Source https://github.com/python/cpython at 2682b9f7545a, Git 2.43.0
+300 merges: 93 conflicted, 207 clean.
+
+| Predictor | Stage | Conflicts caught | Clean merges flagged |
+|---|---|---:|---:|
+| path scan, 24 h window | 25% of branch | 42 of 93 | 33 of 207 |
+| path scan, 24 h window | 50% of branch | 45 of 93 | 40 of 207 |
+| path scan, 24 h window | 75% of branch | 49 of 93 | 48 of 207 |
+| path scan, 24 h window | any in-progress | 57 of 93 | 49 of 207 |
+| path scan, 24 h window | final parents | 66 of 93 | 75 of 207 |
+| path scan, whole branch | 25% of branch | 64 of 93 | 46 of 207 |
+| path scan, whole branch | 50% of branch | 68 of 93 | 53 of 207 |
+| path scan, whole branch | 75% of branch | 74 of 93 | 60 of 207 |
+| path scan, whole branch | any in-progress | 74 of 93 | 61 of 207 |
+| path scan, whole branch | final parents | 93 of 93 | 85 of 207 |
+| hunk overlap, 24 h window | 25% of branch | 29 of 93 | 12 of 207 |
+| hunk overlap, 24 h window | 50% of branch | 32 of 93 | 15 of 207 |
+| hunk overlap, 24 h window | 75% of branch | 38 of 93 | 14 of 207 |
+| hunk overlap, 24 h window | any in-progress | 48 of 93 | 17 of 207 |
+| hunk overlap, 24 h window | final parents | 59 of 93 | 14 of 207 |
+| hunk overlap, whole branch | 25% of branch | 48 of 93 | 18 of 207 |
+| hunk overlap, whole branch | 50% of branch | 57 of 93 | 19 of 207 |
+| hunk overlap, whole branch | 75% of branch | 62 of 93 | 18 of 207 |
+| hunk overlap, whole branch | any in-progress | 65 of 93 | 22 of 207 |
+| hunk overlap, whole branch | final parents | 92 of 93 | 17 of 207 |
+| symbol overlap, 24 h window | 25% of branch | 29 of 93 | 12 of 207 |
+| symbol overlap, 24 h window | 50% of branch | 32 of 93 | 15 of 207 |
+| symbol overlap, 24 h window | 75% of branch | 38 of 93 | 14 of 207 |
+| symbol overlap, 24 h window | any in-progress | 48 of 93 | 18 of 207 |
+| symbol overlap, 24 h window | final parents | 59 of 93 | 14 of 207 |
+| symbol overlap, whole branch | 25% of branch | 48 of 93 | 20 of 207 |
+| symbol overlap, whole branch | 50% of branch | 58 of 93 | 20 of 207 |
+| symbol overlap, whole branch | 75% of branch | 63 of 93 | 19 of 207 |
+| symbol overlap, whole branch | any in-progress | 65 of 93 | 24 of 207 |
+| symbol overlap, whole branch | final parents | 92 of 93 | 20 of 207 |
+| merge preview | 25% of branch | 44 of 93 | 7 of 207 |
+| merge preview | 50% of branch | 55 of 93 | 11 of 207 |
+| merge preview | 75% of branch | 62 of 93 | 7 of 207 |
+| merge preview | any in-progress | 66 of 93 | 14 of 207 |
+| merge preview | final parents | 93 of 93 | 0 of 207 |
+Source https://github.com/emacs-mirror/emacs at 18e2853b7df2, Git 2.43.0
+300 merges: 104 conflicted, 196 clean.
+
+| Predictor | Stage | Conflicts caught | Clean merges flagged |
+|---|---|---:|---:|
+| path scan, 24 h window | 25% of branch | 17 of 104 | 23 of 196 |
+| path scan, 24 h window | 50% of branch | 33 of 104 | 31 of 196 |
+| path scan, 24 h window | 75% of branch | 46 of 104 | 40 of 196 |
+| path scan, 24 h window | any in-progress | 52 of 104 | 53 of 196 |
+| path scan, 24 h window | final parents | 64 of 104 | 64 of 196 |
+| path scan, whole branch | 25% of branch | 83 of 104 | 110 of 196 |
+| path scan, whole branch | 50% of branch | 95 of 104 | 131 of 196 |
+| path scan, whole branch | 75% of branch | 98 of 104 | 139 of 196 |
+| path scan, whole branch | any in-progress | 98 of 104 | 139 of 196 |
+| path scan, whole branch | final parents | 104 of 104 | 153 of 196 |
+| hunk overlap, 24 h window | 25% of branch | 14 of 104 | 2 of 196 |
+| hunk overlap, 24 h window | 50% of branch | 23 of 104 | 2 of 196 |
+| hunk overlap, 24 h window | 75% of branch | 35 of 104 | 4 of 196 |
+| hunk overlap, 24 h window | any in-progress | 41 of 104 | 5 of 196 |
+| hunk overlap, 24 h window | final parents | 50 of 104 | 7 of 196 |
+| hunk overlap, whole branch | 25% of branch | 42 of 104 | 10 of 196 |
+| hunk overlap, whole branch | 50% of branch | 65 of 104 | 9 of 196 |
+| hunk overlap, whole branch | 75% of branch | 84 of 104 | 11 of 196 |
+| hunk overlap, whole branch | any in-progress | 84 of 104 | 15 of 196 |
+| hunk overlap, whole branch | final parents | 104 of 104 | 7 of 196 |
+| symbol overlap, 24 h window | 25% of branch | 14 of 104 | 2 of 196 |
+| symbol overlap, 24 h window | 50% of branch | 24 of 104 | 2 of 196 |
+| symbol overlap, 24 h window | 75% of branch | 36 of 104 | 4 of 196 |
+| symbol overlap, 24 h window | any in-progress | 42 of 104 | 5 of 196 |
+| symbol overlap, 24 h window | final parents | 52 of 104 | 11 of 196 |
+| symbol overlap, whole branch | 25% of branch | 43 of 104 | 10 of 196 |
+| symbol overlap, whole branch | 50% of branch | 65 of 104 | 11 of 196 |
+| symbol overlap, whole branch | 75% of branch | 84 of 104 | 14 of 196 |
+| symbol overlap, whole branch | any in-progress | 84 of 104 | 18 of 196 |
+| symbol overlap, whole branch | final parents | 104 of 104 | 14 of 196 |
+| merge preview | 25% of branch | 59 of 104 | 42 of 196 |
+| merge preview | 50% of branch | 75 of 104 | 38 of 196 |
+| merge preview | 75% of branch | 89 of 104 | 37 of 196 |
+| merge preview | any in-progress | 89 of 104 | 43 of 196 |
+| merge preview | final parents | 104 of 104 | 0 of 196 |
+exit=0 seconds=2211

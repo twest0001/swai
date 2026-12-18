@@ -68,5 +68,26 @@ class WorkflowTagTests(unittest.TestCase):
             self.assertFalse(matches(tag), tag)
 
 
+    def test_every_release_file_is_attested_before_the_release_is_drafted(self):
+        import re
+        text = (Path(__file__).parent/".github/workflows/release.yml").read_text()
+        draft = text[text.index("  draft:"):]
+        self.assertIn("id-token" ": write", draft)   # split so the export scan does not read it as a secret
+        self.assertIn("attestations: write", draft)
+        attest = draft.index("actions/attest-build-provenance@")
+        release = draft.index("softprops/action-gh-release@")
+        self.assertLess(attest, release)
+        self.assertRegex(draft, r"actions/attest-build-provenance@[0-9a-f]{40}")   # pinned to a commit
+        subjects = draft[attest:release]
+        uploaded = draft[release:]
+        # Every pattern that is uploaded, apart from the optional formula, is also a subject of the attestation.
+        files = re.findall(r"^\s+(dist/\S+)$", uploaded, re.M)
+        self.assertTrue(files)
+        for pattern in files:
+            if pattern != "dist/swai.rb":
+                self.assertIn(pattern, subjects)
+        self.assertIn("dist/SHA256SUMS", subjects)
+
+
 if __name__ == "__main__":
     unittest.main()

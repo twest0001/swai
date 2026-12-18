@@ -11,14 +11,19 @@ import unittest
 HERE = Path(__file__).resolve().parent
 SCRIPTS = ("swai", "swai-store", "swai-archive", "swai-agent")
 POSIX_ONLY = ("fcntl", "termios", "pwd", "grp", "resource")
+POSIX_CALLS = ("getuid", "geteuid", "getgid", "nice", "uname", "getloadavg", "fork", "killpg", "setsid", "getpgid")
 # Runs a script as a program with the POSIX-only modules hidden: importing one raises ImportError.
 LAUNCH = """
 import runpy, sys
+import os
 for name in %r:
     sys.modules[name] = None
+for name in %r:   # Windows has no such os functions
+    if hasattr(os, name):
+        delattr(os, name)
 script, sys.argv = sys.argv[1], sys.argv[1:]
 runpy.run_path(script, run_name=%%r)
-""" % (POSIX_ONLY,)
+""" % (POSIX_ONLY, POSIX_CALLS)
 
 
 class WithoutPosixModules(unittest.TestCase):

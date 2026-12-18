@@ -23,15 +23,16 @@ sys.exit(int(os.environ.get("FAKE_P4_CODE", "0")))
 
 
 def record(path, *others, head="text", lock=False):
-    """p4 -ztag fstat -Ro output for one file that others have opened."""
-    lines = [f"... depotFile //depot/{Path(path).name}", f"... clientFile {path}", f"... headType {head}",
-             f"... otherOpen {len(others)}"]
+    """p4 -ztag fstat output for one file that others have opened, laid out as a real server prints it."""
+    lines = [f"... depotFile //depot/{Path(path).name}", f"... clientFile {path}", "... isMapped ",
+             f"... headType {head}"]
     for i, (who, action, change) in enumerate(others):
-        lines += [f"... otherOpen{i} {who}", f"... otherAction{i} {action}", f"... otherChange{i} {change}"]
+        lines += [f"... ... otherOpen{i} {who}", f"... ... otherAction{i} {action}", f"... ... otherChange{i} {change}"]
         if lock:
-            lines.append(f"... otherLock{i} {who}")
+            lines.append(f"... ... otherLock{i} {who}")
+    lines.append(f"... ... otherOpen {len(others)}")
     if lock:
-        lines.append("... otherLock")
+        lines.append("... ... otherLock ")
     return "\n".join(lines) + "\n\n"
 
 
@@ -95,7 +96,8 @@ class BeforeWrite(Base):
         self.assertTrue(calls)
         for call in calls:
             words = call.split()
-            self.assertEqual(words[:3], ["-ztag", "fstat", "-Ro"], call)
+            self.assertEqual(words[:2], ["-ztag", "fstat"], call)
+            self.assertFalse(any(w.startswith("-") for w in words[2:]), call)
             for banned in ("edit", "lock", "unlock", "submit", "revert", "add", "delete", "sync", "reopen"):
                 self.assertNotIn(banned, words, call)
         with self.assertRaises(ValueError):   # the guard itself

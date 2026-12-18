@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swai-worktree"
-version = "0.1.19"
+version = "0.2.0"
 description = "Shared Worktree AI. Git merge previews for agents working in parallel worktrees."
 requires-python = ">=3.10"
 readme = "README.md"

@@ -4,7 +4,7 @@ On Linux x86-64 with Git 2.43 and Python 3.12, use an isolated Python environmen
 
 ## Early warnings on unfinished work (public repositories)
 
-The merge preview is exact for the two commits it is given, so the useful question is how well a warning raised **before the work is finished** predicts the conflict that follows. These measurements use only public repositories, and you can repeat them with `experiments/public_replay.sh`.
+The merge preview is exact for the two commits it is given, so the useful question is how well a warning raised **before the work is finished** predicts the conflict that follows. These measurements use only public repositories, and you can repeat them with `experiments/public_replay.sh`. The raw output of a run is in [docs/evidence/public-replay.txt](docs/evidence/public-replay.txt).
 
 ### Method
 
@@ -59,7 +59,7 @@ Revisions: git/git `2b8f67cf0262`, python/cpython `2682b9f7545a`, emacs-mirror/e
 
 ### Reading the numbers
 
-- **The path scan is the noisy one.** Across the three repositories it caught 217 of 258 conflicts (84%) and flagged 339 of 642 clean merges (53%), between 29% and 71% in each repository. That matches the 52% false-alarm rate of the private project.
+- **The path scan is the noisy one.** Across the three repositories it caught 217 of 258 conflicts (84%) and flagged 339 of 642 clean merges (53%), between 29% and 71% in each repository.
 - **Line ranges keep most of the detection and drop most of the false alarms.** They caught 181 of 258 conflicts (70%) and flagged 68 of 642 clean merges (11%). At the final parents the same check catches 256 of 258 conflicts, so nearly all of the early loss comes from edits that had not been made yet when the warning was due.
 - **Symbols sit between the two.** They caught 185 conflicts (72%) and flagged 98 clean merges (15%), more than line ranges in git/git (23% against 13%) and about the same in the other two. They catch edits in different lines of one function, which Git merges cleanly but which may still break at run time. Git's verdict cannot score that benefit, so these rows understate it.
 - **The 24-hour window misses conflicts with older mainline commits.** It is a real limit of the default look-back on branches that live for days. Use `--hours` with a larger number, `--since fork` (no time limit: everything on the target since it left your branch), or run the whole-branch comparison.
@@ -68,7 +68,7 @@ Revisions: git/git `2b8f67cf0262`, python/cpython `2682b9f7545a`, emacs-mirror/e
 
 ### Cost of `--since fork`
 
-`swai overlap --since fork` has no time limit, so it reads every mainline commit since your branch left it. The table times it against the default 24 hours with `experiments/since_timing.py`, on the same three pinned repositories (on Linux with Git 2.43, warm cache, median of three runs). Each run edits up to 15 files that the mainline changed since the fork, appending a line to each (uncommitted), so the edits are synthetic: the last column shows what each window can see, not how often a real edit conflicts.
+`swai overlap --since fork` has no time limit, so it reads every mainline commit since your branch left it. The table times it against the default 24 hours with `experiments/since_timing.py`, on the same three pinned repositories (on Linux with Git 2.43, warm cache, median of three runs). The raw lines are in [docs/evidence/since-timing.jsonl](docs/evidence/since-timing.jsonl). Each run edits up to 15 files that the mainline changed since the fork, appending a line to each (uncommitted), so the edits are synthetic: the last column shows what each window can see, not how often a real edit conflicts.
 
 | Repository | Fork age | Mainline commits since | Path scan 24 h / fork | Line ranges 24 h / fork | Files flagged by path scan, 24 h / fork |
 |---|---|---:|---:|---:|---:|
@@ -85,38 +85,18 @@ Whole-branch comparison cost at most 1.24 s here, against 0.91 s at most for 24 
 
 The reference is the final merge only. The population is merges, which favours branches that lived long enough to be merged. Mainline stands in for every other agent, and committed states stand in for working files. Commit dates come from authors and can be wrong. Three repositories with different conventions and one run each give counts, not confidence intervals, and a repository that uses squash merges or rebases is outside the population. Git 2.43 results can differ on other versions.
 
-## Measurements on a large game project
+## Not measured yet
 
-These figures come from one large game project worked on by 20 to 30 agents at a time, measured in one private environment on Linux with Git 2.43 and XFS. The project and its history are private, so **you cannot rerun these numbers from this public tree**. The fixtures below and the [demo](examples/demo/README.md) are the reproducible part. Decimal units are used for GB. Your repositories, filesystems and agents will differ.
+These claims were removed because their raw output is not saved where this repository can show it, or because the test was too small:
 
-### Conflict detection
-
-An isolated Git repository replayed 111 two-parent commits from two weeks of history. Default Git merging produced 75 clean merges and 36 conflicting merges.
-
-| Method | Conflicting merges flagged | Clean merges flagged | Conflicts missed |
-|---|---:|---:|---:|
-| Incoming paths against the target's previous 24 hours | 35 of 36 | 39 of 75 | 1 |
-| Merge preview using the final two parents | 36 of 36 | 0 of 75 | 0 |
-
-The first row is the honest estimate of what an agent could see early. The path scan caught 35 of 36 conflicts but also flagged 39 of 75 merges that were clean, a false-alarm rate of 52%. The second row reruns the same merge engine on the same inputs that defined the reference outcomes, so it is a consistency check. It cannot establish performance on unfinished work or time saved. The public-repository results above are the measurement of early warnings, and line-range warnings (the new default) were not rerun on this private history.
-
-Scans of two selected paths across 130 registered checkouts took 0.79, 0.71 and 0.77 seconds. Scans of 20 paths across 131 checkouts took 1.22, 1.27 and 1.42 seconds. That is 0.7 to 1.4 seconds. Repository size, local filters, history divergence and storage latency affect cost.
-
-### Disk space
-
-In an XFS image, three full checkout copies used 5.774 GB before sharing and 2.462 GB after, a 57.4% reduction. The three copies were not identical (11,077, 11,060 and 9,598 tracked files, the third using about a third less disk), and k identical copies can save at most 1 − 1/k, so three can save at most 67% and the measured figure is not a ceiling for larger fleets. Ten live checkouts accounted for 21.36 GB of allocated file data on a shared image using 2.95 GB of host blocks, a difference of 18.41 GB before backup costs (about 18.40 GB after subtracting retained remote backup bytes). The sample excludes editor caches, separate editor copies and untracked content outside the checkouts. A later reading of a live fleet (Unannounced PC game (Unity), 124 agent workspaces on Linux XFS, measured Dec 18, 2026) found 267.7 GB of workspace files (1.43 million files, 2.16 GB each) using 44.3 GB of disk, 83% saved, or 31.0 GB for the workspace files alone, 88%. The disk figure is the volume's used space of 53.8 GB minus 9.5 GB of separate editor copies, and includes the shared base, the objects store, leftover staging copies, 20.8 MB of backup archives, filesystem metadata and about 12 GB in directories that could not be itemized. File extents were read with `FS_IOC_FIEMAP` and shared blocks counted once. Library, Temp, Logs, `obj`, `.vs` and `UserSettings` folders, editor copies and cloud backups are excluded. A second reading is planned for Dec 25.
-
-### Token use in controlled conflict tests (pilot)
-
-This is a pilot, not an established result: 12 trials, four synthetic tasks, one model at low effort, one run each. The README only points here. A larger rerun on real conflicts is needed before it is a claim.
-
-Twelve paired trials used four small synthetic tasks in disposable Git repositories with Codex at low reasoning effort. Only the second agent is counted. Warned sessions used 18.7% fewer total tokens when the agent ran the check itself (117,905 fewer across 8 pairs) and 35.1% fewer when the check output was appended to the prompt (110,787 fewer across 4 pairs). All 12 blind runs hit a real rebase conflict and all 12 warned runs reordered cleanly. These are small tests. They cannot establish savings on large real conflicts, and cache behavior varies between sessions. No dollar saving is inferred.
+- Conflict-warning rates, disk savings and `swai warm` start-up times from the author's own unannounced Unity game (one Linux XFS server). They may come back with the raw output saved under `docs/evidence/` and a command to rerun them.
+- Token savings from conflict warnings. A pre-registered A/B on public repositories is in progress; until it finishes this project makes no token claim. An earlier pilot of 12 paired trials is not repeated here.
 
 ## Sharing
 
 For just the storage measurement use `TMPDIR=MOUNT examples/demo/run-demo.sh`. The demo writes 50 one-MiB assets and creates three more checkouts. Matching all three additional copies gives 50 × 3 × 1,048,576 = 157,286,400 bytes. A second pass must find zero newly shared bytes. These counts compare physical extents and exclude Git metadata.
 
-In a local run the filesystem reported 1,713 MiB free before sharing and 1,863 MiB after. Subtract the first reading from the second to get 150 MiB net, rounded to whole MiB. Both readings include the same filesystem. The second includes all four backup archives and the common base created during the run. The repeated test content compresses well in Git. Real assets, concurrent writes and filesystem metadata can change the net result. Use the printed backup allocation to see the cost separately.
+The byte count is arithmetic that the script checks. Free-space readings differ by filesystem, backups, Git compression and metadata, so the demo prints the backup allocation for you to subtract. Real assets and concurrent writes will give other results.
 
 ## Preview and recovery
 

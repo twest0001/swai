@@ -63,6 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write       # sign with GitHub's OIDC identity
+      attestations: write   # store the build provenance for every file
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,6 +104,17 @@ jobs:
           if [[ $GITHUB_REF_NAME != *-rc.* ]]; then
             python3 tools/update_formula.py "$GITHUB_REF_NAME" dist/SHA256SUMS --out dist/swai.rb
           fi
+      # Build provenance for every release file, signed by this workflow's identity. Check a download with
+      #   gh attestation verify FILE --repo twest0001/swai
+      - uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f  # v3.2.0
+        with:
+          subject-path: |
+            dist/swai-*
+            dist/swai_worktree-*.whl
+            dist/swai_store-*.whl
+            dist/swai.pyz
+            dist/AGENTS.md
+            dist/SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           draft: true

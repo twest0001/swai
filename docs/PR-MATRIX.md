@@ -99,6 +99,26 @@ On a `pull_request` event from a fork, GitHub gives the job a read-only token, s
 
 `uses: twest0001/swai@v0` follows the moving `v0` tag. Pin a full release tag or commit SHA if you want fixed behavior.
 
+## Inputs and outputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `github-token` | `github.token` | Reads pull requests and writes comments (`contents: read`, `pull-requests: write`) |
+| `base` | the default branch | Base branch to preview against |
+| `labels`, `authors` | all | Focus on pull requests with these labels or authors (comma separated, `*` allowed) |
+| `exclude-labels`, `exclude-authors` | none | Ignore these pull requests |
+| `include-drafts` | `true` | Include draft pull requests |
+| `max-prs` | `40` | Most pull requests to compare |
+| `comment-on` | `auto` | `auto`, `triggering`, `conflicting`, `issue` or `none` |
+| `comment-when` | `conflicts` | `conflicts` or `always` |
+| `tracking-issue` | none | Issue that holds the single matrix when `comment-on` is `issue` |
+| `fail-on-conflict` | `false` | Fail the job when the triggering pull request conflicts |
+| `json-path` | in `runner.temp` | Where to write the full result as JSON |
+
+Outputs: `conflicts` (number of conflicts), `order` (suggested merge order, pull request numbers) and `json-path`. Read one with `${{ steps.matrix.outputs.conflicts }}` after giving the step an `id`.
+
+GitLab has a template instead (below).
+
 ## GitLab setup
 
 1. Create a project access token with the `api` scope and the Reporter role or higher. Store it as a masked CI/CD variable named `GITLAB_TOKEN`. The built-in job token cannot write merge request notes.
@@ -143,4 +163,14 @@ python3 ci/swai_prs.py --provider local --prs-file prs.json --remote /path/to/or
 
 ## Publishing the Action to the Marketplace
 
-`action.yml` sits at the repository root with `name`, `description` (125 characters or fewer) and `branding`, as the Marketplace requires. After a release is tagged, move the major tag (`git tag -f v0 <release commit>` and push the tag) so `@v0` follows it. Listing the Action on the Marketplace is a checkbox in GitHub's release form and needs the owner to accept the Marketplace terms once.
+Maintainers only. The repository already meets GitHub's listing requirements: it is public, `action.yml` is the only action metadata file and sits at the repository root, `name` is **swai PR conflict matrix** (not taken on the Marketplace when it was checked), `description` is 125 characters or fewer, every input and output is documented, and `branding` has an icon and a color. GitHub does not refuse a repository for having workflow files.
+
+For each release:
+
+1. Push the version tag that the release workflow expects (`vX.Y.Z`). The workflow builds the files and creates the GitHub release.
+2. Move the major tag so `@v0` follows it: `git tag -f v0 vX.Y.Z && git push -f origin v0`. This is the only place a tag is force-pushed, and only the moving `v0` tag.
+3. Open the release on GitHub and choose **Edit**. Under the release title tick **Publish this Action to the GitHub Marketplace**. The first time, GitHub asks you to accept the GitHub Marketplace Developer Agreement (a signed-in owner with two-factor authentication on) and shows any problems with `action.yml`. Pick the primary category **Continuous integration** (and, optionally, **Code review** as the second) and click **Update release**.
+4. Later releases show the same checkbox ticked; leave it ticked so the Marketplace lists the new version.
+5. Check `https://github.com/marketplace/actions/swai-pr-conflict-matrix`.
+
+Test the Action before tagging with `uses: ./` in a workflow of this repository (the `pr-matrix` job in `ci.yml` does, read-only) or from a scratch repository with `uses: twest0001/swai@<commit>`.

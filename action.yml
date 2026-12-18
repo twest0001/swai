@@ -1,6 +1,6 @@
 name: 'swai PR conflict matrix'
 description: 'Preview each open pull request against main and every other open PR. Posts one conflict matrix and a merge order.'
-author: 'swai'
+author: 'Tanner West'
 branding:
   icon: 'git-merge'
   color: 'orange'

@@ -17,6 +17,12 @@ swai-store dedupe ../another-checkout
 
 Restore, clone and in-place deduplication default to a preview. Clone and deduplication require a verified backup before applying changes. Keep checkouts idle during storage operations. Restore stages beside the destination and renames a complete checkout. Sharing can stop partway through, so keep the source.
 
+## When to use it
+
+- **More agents on the same machine.** Checkouts that share file blocks cost little extra disk, so a new agent workspace can be ready in seconds instead of a full copy.
+- **Safe to try.** Every backup is verified by a trial restore before anything is shared, and clone and dedupe refuse to proceed without a verified backup. Without `--apply` they only preview.
+- **What it adds over `cp --reflink` and `duperemove`.** Those are faster and simpler for plain copying and block sharing, and you should use them if that is all you need. swai-store adds verified backups before sharing, sharing that understands Git checkouts (it keeps each checkout independent and restorable), and the conflict preview in the same tool.
+
 ## What it adds over `cp --reflink` and `duperemove`
 
 For plain cloning and block sharing, `cp --reflink` and `duperemove` are faster and simpler on supported filesystems. Use them if that is all you need. swai-store adds three things:
@@ -49,4 +55,4 @@ Linux x86-64 XFS sharing and the ext4 fallback were tested locally. Clone create
 
 ## How much does sharing save?
 
-The saving depends on how many copies share content. For k identical copies the most it can save is 1 − 1/k: 67% for three copies, 90% for ten and 98% for sixty. The first published measurement used three checkouts that were not identical, one of them using about a third less disk than the others, and saved 57.4%. A fleet of many near-identical workspaces made from one base can save a share close to the ceiling for its size. [REPORT.md](../REPORT.md) lists the measurements and how to repeat them.
+The saving depends on how many copies share content. For k identical copies the most it can save is 1 − 1/k: 67% for three copies, 90% for ten and 98% for sixty. Checkouts that are not identical save less, and a fleet of near-identical workspaces made from one base saves close to the ceiling for its size. No disk-saving measurement is published yet; run `swai sharing` on your own checkouts for yours. [REPORT.md](../REPORT.md) lists the measurements and how to repeat them.

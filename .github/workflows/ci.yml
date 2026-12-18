@@ -25,7 +25,7 @@ jobs:
           mkdir "$RUNNER_TEMP/jj"
           tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/jj"
           echo "SWAI_TEST_JJ_DIR=$RUNNER_TEMP/jj" >> "$GITHUB_ENV"
-      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_perforce.py test_since.py test_portable.py test_embedding.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py test_packages.py test_json.py
+      - run: python -m unittest -v test_swai.py test_warm.py test_preview.py test_unity.py test_replay.py test_archive.py test_agent.py test_lfs.py test_perforce.py test_perforce_real.py test_site_cache.py test_since.py test_portable.py test_embedding.py test_claims.py test_prs.py test_release.py test_inprogress_replay.py test_formula.py test_jj.py test_packages.py test_json.py
   packages:
     # The two distributions: swai-worktree ships without the storage code, swai-store adds it.
     runs-on: ubuntu-latest
@@ -58,6 +58,30 @@ jobs:
           "$RUNNER_TEMP/both/bin/swai-store" --version
           "$RUNNER_TEMP/both/bin/swai" store --version
           SWAI_BACKUP_DIR="$RUNNER_TEMP/vault" SWAI_RCLONE_REMOTE= "$RUNNER_TEMP/both/bin/swai-store" backup
+  perforce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the free Helix Core server and client
+        run: |
+          base=https://cdist2.perforce.com/perforce/r24.2/bin.linux26x86_64
+          mkdir "$RUNNER_TEMP/p4"
+          for name in p4 p4d; do curl -fsSL -o "$RUNNER_TEMP/p4/$name" "$base/$name"; done
+          echo "fdd1031127413f21f884a5ef7bd36dc3722f300561f33528bf9863a580e50ca1  $RUNNER_TEMP/p4/p4" | sha256sum -c -
+          echo "6936b9996dfac0b1dbef0826b2932d23ca30aa4a11686f57e0d1c44008b2e631  $RUNNER_TEMP/p4/p4d" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/p4/p4" "$RUNNER_TEMP/p4/p4d"
+          "$RUNNER_TEMP/p4/p4d" -V | tail -2
+          echo "SWAI_TEST_P4_DIR=$RUNNER_TEMP/p4" >> "$GITHUB_ENV"
+      - name: Test against a real server (no skipped tests allowed)
+        run: |
+          python -m unittest -v test_perforce_real.py 2>&1 | tee "$RUNNER_TEMP/p4.log"
+          if grep -q skipped "$RUNNER_TEMP/p4.log"; then echo 'Perforce tests were skipped'; exit 1; fi
   preview:
     # The conflict-preview commands on every platform we claim. Storage stays Linux-only.
     runs-on: ${{ matrix.os }}

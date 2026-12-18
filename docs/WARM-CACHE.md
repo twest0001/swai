@@ -52,23 +52,13 @@ The editor decides what to reimport from content hashes, never from file times, 
 
 Sharing reports (`swai sharing`) need Linux.
 
-## Measured on a real project
+## Timing
 
-Unity 6000.7.0f1, a project with about 11,000 asset files and a 5.84 GB, 45,408 file Library, on an XFS volume, on a busy 18-core Linux host (load 12 to 30 during every run). Targets are fresh checkouts of the project without a Library.
+No start-up timings are published for `swai warm`. Earlier versions of this page had numbers from one private Unity project without saved raw output, and they were removed. A measured comparison on a public Unity project (cold import, full copy and `swai warm`, on Linux XFS) is planned; the numbers will come with the script and the raw output.
 
-| Way to get a ready editor | Time to a quit-clean first start | Library disk after |
-| --- | --- | --- |
-| No Library, editor imports everything | 1914 s (first refresh 1804 s, 11,528 imports) | 5.10 GB, all unique |
-| Full copy of the Library (`cp --reflink=never`) | 118 s to copy, then the same first start as below | 6.0 GB extra |
-| `swai warm`, 293 input files differ from the source | 13 to 26 s clone, then 139 s first start (211 imports) | 1.22 GB unique, 4.71 GB shared |
-| `swai warm`, 825 input files differ, packages changed | 314 s first start (429 imports) | 1.52 GB unique |
-| `swai warm`, identical inputs | 12 s clone, then 215 s first start (19 imports) | under 1 MB at clone time |
-
-`cp -a --reflink=always` of the same Library took 7 to 9 s on this volume, so the clone itself runs within about 2x of the filesystem floor. At clone time the new Library adds under 1 MB of unique data. The editor's first start writes 1.2 to 1.5 GB of new blocks, mostly rebuilt script state, the asset databases and the reimported assets, and the rest stays shared.
-
-**Script compilation dominates what is left.** The first start in a new folder recompiled all scripts every time (90 s for the 293-file case, 136 s for the 825-file case, 170 s with identical inputs under heavier load) while the log of an in-place restart of the source shows 6 s of compile time. The editor log says `Rebuilding DAG because FileSignature timestamp changed: Library/Bee/...-inputdata.json`. swai preserves modification times to the nanosecond, so the editor is comparing something else, or regenerating that file. Imports are not affected: a handful of generated assemblies reimport even with identical inputs, which is why `--verify` accepts up to 50 more imports than the divergence predicts. Avoiding the script rebuild is an open follow-up.
+What can be said without it: a clone shares the `Library` blocks with its source, so disk use at clone time is near zero (`--measure` prints the unique and shared bytes), and the editor then rewrites some of it. The editor may still recompile scripts once in the new folder, which `--verify` shows as compile time.
 
 ## Things to know
 
 - A clone shares storage with its source. Deleting or rewriting the source frees only blocks nobody else references. Writing to the clone, which the editor does constantly, allocates new blocks for just the changed ranges.
-- A clone in another folder recompiles scripts once (see above) even when no asset changed. `--verify` shows this as compile time.
+- A clone in another folder may recompile scripts once even when no asset changed. `--verify` shows this as compile time.
