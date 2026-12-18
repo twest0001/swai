@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- README: the Roadmap (Shipped and Planned lists) is replaced by a Features section that lists only what ships and is tested. Plastic SCM and Lore are no longer on a plan: open an issue if you use one.
 - Windows: `swai store clone` and the other storage commands no longer fail at start-up with `No module named 'fcntl'`. `fcntl` is imported only where it exists (swai-store, the archive code and the core), a missing one means no file lock and "storage sharing unavailable" instead of a crash, and `test_portable.py` runs the commands with `fcntl`, `termios`, `pwd`, `grp` and `resource` hidden so Linux catches this.
 - Backups wait while the machine's load average is above 30 (up to 60 s) and then stop with "load guard timed out". `SWAI_LOAD_LIMIT` or `"load_limit"` in `~/.config/swai/site.json` changes the 30.
 - [docs/EMBEDDING.md](docs/EMBEDDING.md): how an orchestrator calls swai before it starts an agent and before it marks the work ready, using exit codes and the versioned JSON, with Python and TypeScript examples that `test_embedding.py` runs.
@@ -18,6 +19,10 @@
 - Warn before editing a binary file that another worktree already changed, with or without planned lines: Git cannot merge binaries.
 - Warn about files locked in Git LFS by someone else, using `git lfs locks` when a server is configured. Works without a server (local worktree comparison only). Shown by `overlap`, `before-write`, the agent hook and the MCP tools; `SWAI_LFS_LOCKS=off` skips the query.
 - The release workflow now starts only for version tags such as `v0.1.0`, not for the moving `v0` tag.
+
+## 0.1.19
+
+- README: Features replaces the Roadmap
 
 ## 0.1.18
 

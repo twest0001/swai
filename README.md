@@ -147,28 +147,37 @@ The CLI never deletes a workspace, overwrites an existing restore destination, p
 
 [SECURITY.md](SECURITY.md) has the full notes and how to report a vulnerability.
 
-## Roadmap
+## Features
 
-**Shipped**
+What swai does today. Everything listed here ships in the release and has tests; the [CHANGELOG](CHANGELOG.md) says which version added it.
 
-- Hunk-level warnings as the default, with `--by-path` and optional `--symbols`.
-- Merge preview with local edits and untracked files, `--check` exit codes and versioned JSON output (`"schema": 1`, [docs](docs/JSON.md)).
-- Hooks for Claude Code, Cursor and Codex and an MCP server ([docs](docs/AGENT-INTEGRATIONS.md)).
-- Pull request conflict matrix with a merge order, as a GitHub Action and GitLab template ([docs](docs/PR-MATRIX.md)). Use the Action from a pinned commit until its `v0` tag is published.
-- Jujutsu (`jj`) workspaces: list them with `swai worktrees` and preview overlaps between workspaces and changes ([docs](docs/JUJUTSU.md)). Git stays the default.
-- Unity awareness in the preview: `.meta` files travel with their asset, duplicate GUIDs and orphaned `.meta` files are flagged, and UnityYAMLMerge says whether a conflicted scene or prefab would resolve ([docs](docs/UNITY.md)).
-- Warm copy-on-write cloning of a Unity Library or Unreal DerivedDataCache into each new workspace (`swai warm`).
-- Verified backups, restore, clone and dedupe in the `swai-store` add-on, which is its own package and release file. The `swai` program, wheel and zipapp ship without the storage code ([docs](docs/STORAGE.md)).
-- Declared intent: `swai claim` announces the files, lines or symbols you are about to edit, and `before-write`, the hooks and the MCP server warn when another worktree has claimed them ([docs](docs/CLAIMS.md)).
-- Git LFS lock awareness: `before-write` and `overlap` warn on binaries that a peer changed and on files locked in Git LFS by someone else ([how the warnings work](#how-the-warnings-work)).
-- Embedding guide for orchestrators that start and supervise agents ([docs](docs/EMBEDDING.md)).
-- Perforce awareness, read-only: the same commands warn when someone else has a file opened or locked in Perforce. swai never changes anything in Perforce ([docs](docs/PERFORCE.md)). Tested against a fake `p4` so far.
+**Conflict warnings**
 
-**Planned, in no fixed order and with no dates**
+- Hunk-level overlap warnings by default, `--by-path` for any shared file and `--symbols` for the same function or class (needs tree-sitter), checked against sibling worktrees and recent commits on the target.
+- A look-back window: 24 hours by default, `--since 36h` or `--hours 36` to change it, and `--since fork` for everything on the target since your branch left it (`"since"` in `site.json` sets it per machine).
+- Merge preview with `--precise`: a real Git merge of your working files, including local edits and untracked files, with the conflicting paths and line ranges. `--check` gives exit codes for scripts, and `--semantic` runs your own trusted command on the merged result.
+- `before-write` for one file or line range before an edit, and `swai claim` to announce the files, lines or symbols you are about to edit so other worktrees are warned. Claims expire on their own and never change a file ([docs](docs/CLAIMS.md)).
+- Binary files that two sides changed are reported whatever the lines, and files locked in Git LFS by someone else are reported when a server is configured ([how the warnings work](#how-the-warnings-work)).
+- Perforce, read-only: files that someone else has opened or locked in Perforce are reported. swai only runs `p4 fstat` and never changes anything in Perforce. Tested against a fake `p4` so far, not a real server ([docs](docs/PERFORCE.md)).
+- Unity: `.meta` files travel with their asset, duplicate GUIDs and orphaned `.meta` files are flagged, and UnityYAMLMerge says whether a conflicted scene or prefab would resolve ([docs](docs/UNITY.md)).
+- Jujutsu (`jj`) workspaces and changes alongside Git worktrees. Git stays the default ([docs](docs/JUJUTSU.md)).
+- `swai report` summarizes your local log of warnings against the merges that followed.
 
-- Plastic SCM and Lore awareness only if users who run them ask.
+**Where it runs**
 
-Ideas and votes are welcome in [Discussions](https://github.com/twest0001/swai/discussions).
+- Hooks for Claude Code, Cursor and Codex that warn before an edit, and an MCP server with the same checks. `swai init` prints the instructions and `init --agent --apply` installs them ([docs](docs/AGENT-INTEGRATIONS.md)).
+- A pull request conflict matrix with a merge order, as a GitHub Action and a GitLab template ([docs](docs/PR-MATRIX.md)). Use the Action from a pinned commit until its `v0` tag is published.
+- Versioned JSON output (`"schema": 1`, [docs](docs/JSON.md)) and a guide for orchestrators that start and supervise agents ([docs](docs/EMBEDDING.md)).
+- Binaries for Linux, macOS and Windows, a zipapp, a wheel (`pip install swai-worktree`) and a Homebrew formula ([Install](#install)).
+
+**Storage (the optional `swai-store` add-on)**
+
+- Verified backups and restore on every platform, with a trial restore before anything is shared.
+- Clone with shared storage: reflinks on Linux x86-64 (XFS, and Btrfs without independent verification), experimental on APFS (macOS) and on ReFS or a Dev Drive (Windows). Linux ARM64 has backup and restore only. Where the filesystem cannot share blocks, clone keeps independent copies.
+- `dedupe` of identical file data between checkouts on Linux x86-64 (XFS or Btrfs), `swai sharing` to report shared and unique disk space, and `swai warm` to clone a warm Unity Library or Unreal DerivedDataCache into a new workspace.
+- Each of these previews by default and changes nothing without `--apply`. The [Platforms](#platforms) table and [docs/STORAGE.md](docs/STORAGE.md) say what runs where.
+
+Other version control (Plastic SCM, Lore): [open an issue](https://github.com/twest0001/swai/issues) if you use one. Ideas and votes are welcome in [Discussions](https://github.com/twest0001/swai/discussions).
 
 ## Local logs and configuration
 
