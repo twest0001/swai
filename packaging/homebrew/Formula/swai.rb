@@ -3,7 +3,7 @@
 class Swai < Formula
   desc "Git merge previews for agents working in parallel worktrees"
   homepage "https://github.com/twest0001/swai"
-  url "https://github.com/twest0001/swai/releases/download/v0.1.10/swai.pyz"
+  url "https://github.com/twest0001/swai/releases/download/v0.1.11/swai.pyz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "Apache-2.0"
 
@@ -34,15 +34,17 @@ class Swai < Formula
   test do
     assert_match "swai #{version}", shell_output("#{bin}/swai --version")
     assert_match "swai-store #{version}", shell_output("#{bin}/swai-store --version")
-    assert_match "Using swai in a Git checkout", shell_output("#{bin}/swai init")
 
-    # Two branches that edit the same line must be reported, with exit status 2.
+    # The commands below need a repository with a commit on main, and an identity to commit with.
     system "git", "init", "-q", "-b", "main"
     system "git", "config", "user.name", "brew"
     system "git", "config", "user.email", "brew.invalid"
     (testpath/"file.txt").write "one\ntwo\nthree\n"
     system "git", "add", "file.txt"
     system "git", "commit", "-q", "-m", "base"
+    assert_match "Using swai in a Git checkout", shell_output("#{bin}/swai init")
+
+    # Two branches that edit the same line must be reported, with exit status 2.
     system "git", "checkout", "-q", "-b", "side"
     (testpath/"file.txt").write "one\nside\nthree\n"
     system "git", "commit", "-q", "-a", "-m", "side"

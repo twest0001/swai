@@ -74,6 +74,45 @@ class FormulaTemplateTests(unittest.TestCase):
         positions = [self.text.index("\n  "+word) for word in order]
         self.assertEqual(positions, sorted(positions))
 
+    def test_brew_test_block_replayed_in_a_clean_directory(self):
+        """Run the `test do` commands as brew test would: empty directory, empty HOME, no Git config."""
+        body = self.text[self.text.index("  test do\n")+len("  test do\n"):].rsplit("  end\nend", 1)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            shim = base/"bin"
+            shim.mkdir()
+            for name, prefix in (("swai", ""), ("swai-store", "store ")):
+                (shim/name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT/"swai"}" {prefix}"$@"\n')
+                (shim/name).chmod(0o755)
+            testpath = base/"testpath"
+            testpath.mkdir()
+            (base/"home").mkdir()
+            env = {"PATH": str(shim)+":/usr/bin:/bin", "HOME": str(base/"home"), "GIT_CONFIG_NOSYSTEM": "1",
+                   "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}
+            if not (ROOT/"swai").exists():  # the private checkout names the script swai
+                self.skipTest("swai script not found")
+            ruby = lambda text: text.replace("#{bin}", str(shim)).replace("#{version}", cli_version())
+            steps = 0
+            for line in body.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                steps += 1
+                if match := re.fullmatch(r'assert_match "([^"]*)", shell_output\("([^"]*)"(?:, (\d))?\)', line):
+                    run = subprocess.run(ruby(match[2]), shell=True, cwd=testpath, env=env, text=True,
+                                         capture_output=True)
+                    self.assertEqual(run.returncode, int(match[3] or 0), (line, run.stdout, run.stderr))
+                    self.assertIn(ruby(match[1]), run.stdout, line)
+                elif match := re.fullmatch(r"system ((?:\"[^\"]*\"(?:, )?)+)", line):
+                    args = re.findall(r'"([^"]*)"', match[1])
+                    run = subprocess.run(args, cwd=testpath, env=env, text=True, capture_output=True)
+                    self.assertEqual(run.returncode, 0, (line, run.stderr))
+                elif match := re.fullmatch(r'\(testpath/"([^"]+)"\)\.write "([^"]*)"', line):
+                    (testpath/match[1]).write_text(match[2].replace("\\n", "\n"))
+                else:
+                    self.fail("the replay does not understand: "+line)
+            self.assertGreater(steps, 10)
+
     @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
     def test_ruby_syntax(self):
         subprocess.run(["ruby", "-c", str(FORMULA)], check=True, capture_output=True)
