@@ -57,6 +57,19 @@ Revisions: git/git `2b8f67cf0262`, python/cpython `2682b9f7545a`, emacs-mirror/e
 | emacs-mirror/emacs | Merge preview | 89 of 104 (86%) | 43 of 196 (22%) | 104 of 104, 0 of 196 |
 
 
+### Window: before and after
+
+The same predictors, summed over the three repositories (258 conflicting and 642 clean merges), with the 24-hour look-back and with the whole branch (`--since fork`). "Before" is the path scan over the whole branch, which is what the early-warning check did originally; "now" is line ranges. Every number is a sum of the two tables above.
+
+| Predictor and window | Conflicts caught early | Clean merges flagged early (false alarms) |
+|---|---:|---:|
+| Path scan, whole branch (before) | 217 of 258 (84%) | 339 of 642 (53%) |
+| Path scan, 24 hours | 113 of 258 (44%) | 110 of 642 (17%) |
+| Line ranges, whole branch (`--since fork`) | 181 of 258 (70%) | 68 of 642 (11%) |
+| Line ranges, 24 hours (default) | 90 of 258 (35%) | 25 of 642 (4%) |
+
+Line ranges cut false alarms from 53% to 11% on the whole branch (and from 17% to 4% in the 24-hour window) and keep most of the detection. The shorter window lowers false alarms further only by not looking: it misses half of what the whole branch catches. That is why swai now prints `window: last 24h` or `window: since fork` on every scan and puts `"window"` in the JSON, so nobody mistakes a 24-hour clean result for a whole-branch one. The default stays 24 hours; `--since fork` or `"since": "fork"` in `site.json` looks back to the fork.
+
 ### Reading the numbers
 
 - **The path scan is the noisy one.** Across the three repositories it caught 217 of 258 conflicts (84%) and flagged 339 of 642 clean merges (53%), between 29% and 71% in each repository.

@@ -69,6 +69,13 @@ class Since(unittest.TestCase):
         report = self.overlap("--check", code=2)
         self.assertEqual(report["paths"], ["new.txt"])
 
+    def test_output_names_the_window(self):
+        for flags, word, field in ((["--since", "fork"], "window: since fork", "fork"), ([], "window: last 24h", "24h"),
+                                   (["--hours", "36"], "window: last 36h", "36h")):
+            out = run(CLI, "-C", self.repo, "overlap", "--target", "main", "--by-path", *flags)
+            self.assertIn(word, out)
+            self.assertEqual(self.overlap(*flags)["window"], field)
+
     def test_fork_has_no_time_limit(self):
         report = self.overlap("--since", "fork", "--check", code=2)
         self.assertEqual(report["paths"], ["new.txt", "old.txt"])

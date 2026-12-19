@@ -10,21 +10,12 @@
 [![Latest release](https://img.shields.io/github/v/release/twest0001/swai)](https://github.com/twest0001/swai/releases/latest)
 [![CI](https://github.com/twest0001/swai/actions/workflows/ci.yml/badge.svg)](https://github.com/twest0001/swai/actions/workflows/ci.yml)
 
-**Many agents on one big game repository, without a full copy each.** swai started as storage for asset-heavy game projects (Unity, Unreal): copy-on-write clones of a checkout and of its warm `Library` or `DerivedDataCache`, so a new agent workspace shares disk blocks with the original instead of copying them. It also warns before agents collide: when two agents, branches or pull requests are about to edit the same code, and it previews the Git merge before anyone integrates. It is built for Linux and for repositories where competing edits are common; it helps less with one to three agents on a small repository.
+**Know before your coding agents collide.** swai previews the Git merge of every open agent pull request against the base branch and against each other, comments one conflict matrix with a suggested merge order, and warns local agents before they edit the same code as a sibling worktree. It is built for repositories where many agents work at once and competing edits are common; it helps less with one to three agents on a small repository.
 
-- **Storage and warm caches** (`swai-store`, `swai warm`): verified backups, clones that share disk blocks, a warm Unity `Library` for each new workspace. Linux XFS is the tested path; see [docs/STORAGE.md](docs/STORAGE.md) and [docs/WARM-CACHE.md](docs/WARM-CACHE.md). Optional and separate from the preview.
-- **Conflict warnings**: hooks for Claude Code, Cursor and Codex, an MCP server, a CLI, and a GitHub Action for pull requests. In a replay of 900 merges from git, cpython and emacs, line-range warnings caught 70% of the conflicts before the branch was finished and flagged 11% of the clean merges ([method and rerun command](REPORT.md), [raw output](docs/evidence/public-replay.txt)).
+- **Conflict preview (the main product).** A GitHub Action and a GitLab template for cloud and CI agents ([below](#use-as-a-github-action)); hooks for Claude Code, Cursor and Codex, an MCP server and a CLI for local agents. In a replay of 900 merges from git, cpython and emacs, line-range warnings caught 70% of the conflicts before the branch was finished and flagged 11% of the clean merges, comparing against everything on the target since the fork. The default 24-hour look-back catches 35% and flags 4% ([method and rerun command](REPORT.md), [raw output](docs/evidence/public-replay.txt)). Every overlap prints which window it used.
+- **Storage and warm caches (the optional `swai-store` add-on).** Verified backups and copy-on-write clones of a checkout and of its warm Unity `Library` or Unreal `DerivedDataCache`, so a new agent workspace shares disk blocks with the original instead of copying them. Linux XFS is the tested path; see [docs/STORAGE.md](docs/STORAGE.md) and [docs/WARM-CACHE.md](docs/WARM-CACHE.md).
 
 No token or time savings are claimed yet. An A/B on public repositories is in progress; [REPORT.md](REPORT.md) lists what is not measured.
-
-## Quick start
-
-1. **Download** the binary for your system from [Releases](https://github.com/twest0001/swai/releases), compare it with `SHA256SUMS` (or run `gh attestation verify FILE --repo twest0001/swai`), rename it to `swai` and run `chmod +x swai` (other ways to install: [docs/INSTALL.md](docs/INSTALL.md)). Git 2.38 or newer must be installed.
-2. **Set up your repo.** Run `swai init` inside your Git repository. It writes nothing and prints instructions for Claude Code, Codex and Cursor. `swai init --agent claude` (or `cursor`, `codex`) prepares a pre-edit hook and the MCP server ([docs](docs/AGENT-INTEGRATIONS.md)).
-3. **Check before merging.** `swai overlap --target main --precise --check` exits 0 when the merge is clean and 2 on a conflict, and lists the files.
-4. **New workspaces.** `swai warm ../ready ../new-workspace` previews a warm-cache clone; add `--apply --verify` to do it. `swai-store clone ../copy --apply` clones a whole checkout. Both preview unless you pass `--apply`.
-
-`swai --help` lists every command. The [offline demo](examples/demo/README.md) walks three agents through a conflict, recovery and a clean merge.
 
 ## Use as a GitHub Action
 
@@ -45,12 +36,21 @@ jobs:
   matrix:
     runs-on: ubuntu-latest
     steps:
-      - uses: twest0001/swai@v0.2.0
+      - uses: twest0001/swai@v0.3.0
         with:
           fail-on-conflict: false
 ```
 
 Pin the release tag or a commit SHA. Inputs, outputs and the fork-pull-request caveat are in [docs/PR-MATRIX.md](docs/PR-MATRIX.md); GitLab has a template there too.
+
+## Quick start
+
+1. **Download** the binary for your system from [Releases](https://github.com/twest0001/swai/releases), compare it with `SHA256SUMS` (or run `gh attestation verify FILE --repo twest0001/swai`), rename it to `swai` and run `chmod +x swai` (other ways to install: [docs/INSTALL.md](docs/INSTALL.md)). Git 2.38 or newer must be installed.
+2. **Set up your repo.** Run `swai init` inside your Git repository. It writes nothing and prints instructions for Claude Code, Codex and Cursor. `swai init --agent claude` (or `cursor`, `codex`) prepares a pre-edit hook and the MCP server ([docs](docs/AGENT-INTEGRATIONS.md)).
+3. **Check before merging.** `swai overlap --target main --precise --check` exits 0 when the merge is clean and 2 on a conflict, and lists the files.
+4. **New workspaces (storage add-on).** `swai warm ../ready ../new-workspace` previews a warm-cache clone; add `--apply --verify` to do it. `swai-store clone ../copy --apply` clones a whole checkout. Both preview unless you pass `--apply`.
+
+`swai --help` lists every command. The [offline demo](examples/demo/README.md) walks three agents through a conflict, recovery and a clean merge.
 
 ## Features
 
@@ -59,7 +59,7 @@ What swai does today. Everything listed here ships in the release and has tests;
 **Conflict warnings**
 
 - Hunk-level overlap warnings by default, `--by-path` for any shared file and `--symbols` for the same function or class (needs tree-sitter), checked against sibling worktrees and recent commits on the target.
-- A look-back window: 24 hours by default, `--since 36h` or `--hours 36` to change it, and `--since fork` for everything on the target since your branch left it (`"since"` in `site.json` sets it per machine).
+- A look-back window that every scan prints (`window: last 24h` or `window: since fork`, and `"window"` in the JSON): 24 hours by default, `--since 36h` or `--hours 36` to change it, and `--since fork` for everything on the target since your branch left it (`"since"` in `site.json` sets it per machine). The 24-hour default flags fewer clean merges and misses more conflicts on long-lived branches; the table is in [REPORT.md](REPORT.md#window-before-and-after).
 - Merge preview with `--precise`: a real Git merge of your working files, including local edits and untracked files, with the conflicting paths and line ranges. `--check` gives exit codes for scripts, and `--semantic` runs your own trusted command on the merged result.
 - `before-write` for one file or line range before an edit, and `swai claim` to announce the files, lines or symbols you are about to edit so other worktrees are warned. Claims expire on their own and never change a file ([docs](docs/CLAIMS.md)).
 - Binary files that two sides changed are reported whatever the lines, and files locked in Git LFS by someone else are reported when a server is configured ([how the warnings work](docs/HOW-IT-WORKS.md)).

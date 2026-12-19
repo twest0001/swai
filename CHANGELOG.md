@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.3.0
+
+- Every overlap scan names its look-back window (window: last 24h or window: since fork, and "window" in the JSON); the 24-hour default is unchanged and REPORT.md has the before/after table.
+- The README leads with the pull request conflict matrix (the GitHub Action); storage and warm caches come second.
+- SECURITY.md is current: supported versions, what swai executes, no network by default, hooks and the MCP server, files it writes and their permissions, how to report.
+- New docs/SPLIT-PLAN.md: when and how the repository would split into the conflict preview and the swai-store add-on. No code moved.
+- The swai-store PyPI step of the release workflow prints the server's full answer so an upload failure names its reason.
+
 ## 0.2.0
 
 - The one behaviour change: JSON from `overlap`, `before-write` and `report` now always starts with `"schema": 1` and `"vcs"` (`git` or `jj`); Git runs had no `vcs` field before. Nothing is removed or renamed, and new fields (`perforce`, a `kind` on lock rows) only add ([docs/JSON.md](docs/JSON.md)).

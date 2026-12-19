@@ -4,7 +4,9 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.1.x   | Yes       |
+| 0.3.x   | Yes       |
+| 0.2.x   | Fixes for serious problems only; please upgrade |
+| older   | No        |
 
 ## Reporting a vulnerability
 
@@ -12,7 +14,46 @@ Please report vulnerabilities privately with GitHub private vulnerability report
 
 Include the swai version, your OS and filesystem, the Git version, and steps to reproduce. Do not attach backup archives or `.env` files, and remove any secrets from logs.
 
-You can expect an acknowledgement within a few days. Fixes ship in the next 0.1.x patch release.
+You can expect an acknowledgement within a few days. Fixes ship in the next patch release of the current 0.x line. Reports are credited in the CHANGELOG unless you ask us not to.
+
+## What swai executes
+
+swai is a Python program (3.10 or newer, no third-party packages; `tree-sitter` only with the optional `symbols` extra). It runs these programs, with your account's permissions, and no others:
+
+- **`git`** for everything: reading history, `merge-tree`, temporary repositories and checkouts for the preview. Git filters, merge drivers, hooks and LFS settings in your configuration run as they do for any Git command.
+- **`git lfs locks`** (only for files that are LFS-tracked or `lockable`), **`p4 fstat`** (read-only, only when Perforce is configured) and **`jj`** (only in a Jujutsu workspace).
+- **`UnityYAMLMerge`**, only in a Unity project and only if it is installed or named in `site.json` (`unity_yaml_merge`).
+- **Your own commands**, only when you ask: the `--semantic` command or the `semantic` site setting, and `rclone` when you set `SWAI_RCLONE_REMOTE`.
+- Hooks and the MCP server (below) call `swai` itself.
+
+swai never runs code from a branch it is comparing, except through `--semantic`, and never pushes, force-pushes, deletes a workspace or resolves a conflict. Commands that change anything on disk preview by default and need `--apply`.
+
+## Network
+
+**swai makes no network connections by default.** Network traffic comes only from tools you configured or features you turn on:
+
+- `git lfs locks` and `p4 fstat` talk to the LFS or Perforce server you already use.
+- `swai-store restore --fetch-base` lets Git fetch from the remote recorded in the archive (restricted to `https`, `ssh` and local files).
+- `rclone` upload runs only if `SWAI_RCLONE_REMOTE` is set.
+- The GitHub Action and GitLab template call the GitHub or GitLab API with the token the workflow gives them, to read pull requests and keep one comment up to date. The Action reads with `contents: read` and writes only that comment (`pull-requests: write`), and never executes pull request code.
+- There is no telemetry, update check or crash reporting.
+
+## Hooks and the MCP server
+
+`swai init` only prints instructions. `swai init --agent claude|cursor|codex --apply` writes a pre-edit hook entry and an MCP server entry into that agent's own configuration file (for example `.claude/settings.json`) and nothing else; without `--apply` it shows the change. The hook and the MCP server run `swai before-write` and `swai overlap` with the file path the agent is about to edit. They only read and never change a file themselves. By default (`SWAI_HOOK_MODE=once`) the hook refuses the first edit of a flagged file once so the agent sees the warning, and lets the retry through; `context` only adds the warning, `block` refuses every flagged edit and `off` disables it. File paths, branch names and commit subjects come from the agent or from other branches, so swai treats them as untrusted data and an agent should too. Remove the entries from that file to uninstall.
+
+## Files swai writes, and their permissions
+
+| Location | Contents | Mode |
+|---|---|---|
+| `~/.local/share/swai/swai-log.jsonl` (rotates at 10 MiB) | repository and worktree paths, branch names, revisions, matched paths | directory 700, file 600 |
+| `<git common dir>/swai/claims/` | what each worktree announced it will edit; expires on its own | directory 700 |
+| `~/.local/share/swai/hook/` | which warnings a hook already showed in a session; pruned after 3 days | directory 700 |
+| `~/.config/swai/site.json` (you create it) | settings, including commands that `--semantic` may run | yours; keep it writable by you alone |
+| backup directory (`swai-store`) | archives and an `objects/` store of your files, including `.env`, **unencrypted** | directory 700; swai refuses a directory that group or others can access (on Windows it relies on your profile permissions) |
+| restored checkouts | restored with the recorded file modes | new directory 700 |
+
+Nothing is written outside these places except the temporary directories used for a preview, which are removed afterwards.
 
 ## Using swai safely
 

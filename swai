@@ -1277,7 +1277,9 @@ def overlap_output(args, matched, provisional):
                   blocked_first=getattr(args, "blocked_first", None), advisory=advisory,
                   binary=getattr(args, "binary", []), locks=getattr(args, "locks", []),
                   lfs=getattr(args, "lfs", None), perforce=getattr(args, "perforce", None),
-                  unity=getattr(args, "unity", None) or new_unity())
+                  unity=getattr(args, "unity", None) or new_unity(),
+                  window=("fork" if getattr(args, "fork", False) else f"{args.hours}h")
+                  if getattr(args, "fork", None) is not None else None)
     return result
 
 
@@ -1813,6 +1815,14 @@ def resolve_since(args):
     args.since = since
 
 
+def window_text(args):
+    """The look-back window in words, so every scan says which one it used."""
+    if getattr(args, "fork", False):
+        return "since fork (everything on the other branches since they left this one)"
+    hours = getattr(args, "hours", None)
+    return f"last {hours}h (commits on the other branches newer than that; --since fork looks back to the fork)"
+
+
 def since_args(args):
     """The git log options that limit commits to the look-back window (none for fork)."""
     return [] if getattr(args, "fork", False) else [f"--since={args.hours} hours ago"]
@@ -1876,6 +1886,7 @@ def scan_overlap(root, args, matched):
         return
     resolve_since(args)
     args.notes = []
+    print(f"window: {window_text(args)}")
     if getattr(args, "by_path", False):
         scan_paths(root, args, matched, mine)
     else:
@@ -2862,6 +2873,7 @@ def jj_scan(root, args, matched):
     """The path and hunk scan of scan_overlap, between this workspace's change and the others."""
     jj = args.jj
     resolve_since(args)
+    print(f"window: {window_text(args)}")
     planned = parse_planned(args.paths)
     args.notes, args.dirty = [], None
     args.binary, args.locks, args.lfs = [], [], None
@@ -3036,7 +3048,7 @@ def build_parser():
     parser = Parser(description=__doc__, epilog=EPILOG,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", help="show the version and exit",
-                        version="swai 0.2.0")
+                        version="swai 0.3.0")
     parser.add_argument("-C", type=Path, dest="root", metavar="ROOT",
                         help="run in this checkout instead of the current directory")
     commands = parser.add_subparsers(required=True, title="commands", metavar="COMMAND")
